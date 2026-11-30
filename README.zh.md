@@ -6,6 +6,8 @@ MorSTORM 支持定位、漂移校正和形态分析三个模块。界面顶部�
 
 ![MorSTORM 中文工作台](docs/images/workspace-zh.png)
 
+在形态分析旁打开 **指标与参数…**，可选择 MorphoLibJ 的 18 组二维测量指标。定量表保留每个 Object 的定位数量，明细表对应到具体帧、坐标和原定位字段。结果目录自动保存参数报告、JSON 快照和可重新导入的预设。[指标、定位关联和参数记录](docs/MEASUREMENTS.md)
+
 | 能力 | A 版 | B 版 |
 | --- | --- | --- |
 | 入口 | MATLAB 或 Python | 独立 Python |

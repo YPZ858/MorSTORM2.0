@@ -15,6 +15,7 @@ class BuildPy(build_py):
         target.mkdir(parents=True, exist_ok=True)
         copy2(source, target / source.name)
         copy2(source.with_name("thunderstorm.ijm"), target / "thunderstorm.ijm")
+        copy2(source.with_name("morphology-metrics.tsv"), target / "morphology-metrics.tsv")
         copy2(source.with_name("official_sources.lock.json"), target / "official_sources.lock.json")
         matlab = Path(__file__).parent / 'matlab'
         for path in matlab.rglob('*.m'):

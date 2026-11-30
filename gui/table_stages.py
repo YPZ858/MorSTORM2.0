@@ -89,8 +89,25 @@ def thunderstorm(pipeline, source, config, output, operations=(), reconstruction
     if not finished or not target.is_file() or not target.stat().st_size:
         raise RuntimeError(f'ThunderSTORM did not write {target.name}; see {log_path.name}.')
     if reconstruction:
-        return source, {'output': image.name, 'pixel_size_nm': render.get('pixel_size_nm', 10),
-                        'origin_nm': [float(left*pixel), float(top*pixel)], 'renderer': renderer}
+        linked = locs.table.copy()
+        # Pixel indices refer to the reconstruction grid, before ASH smoothing.
+        grid = np.floor((xy-[left,top])*magnification).astype(np.int64)
+        for name in ('ReconstructionRowID', 'ReconstructionCol', 'ReconstructionRow'):
+            if name in linked:
+                preserved = 'source_'+name
+                while preserved in linked:
+                    preserved = 'source_'+preserved
+                linked.rename(columns={name:preserved}, inplace=True)
+        linked.insert(0,'ReconstructionRowID',np.arange(1,len(linked)+1))
+        linked.insert(1,'ReconstructionCol',grid[:,0])
+        linked.insert(2,'ReconstructionRow',grid[:,1])
+        linked.to_csv(output/'reconstruction-localizations.csv', index=False, float_format='%.17g')
+        metadata = {'output': image.name, 'pixel_size_nm': render.get('pixel_size_nm', 10),
+                    'origin_nm': [float(left*pixel), float(top*pixel)], 'renderer': renderer,
+                    'localization_table': 'reconstruction-localizations.csv',
+                    'coordinate_rule': 'zero-based floor indices in the base reconstruction grid; ASH distributes intensity'}
+        (output/'reconstruction.json').write_text(json.dumps(metadata,indent=2)+'\n',encoding='utf-8')
+        return source, metadata
     result = {'path': str(exported), 'format': 'thunderstorm', 'coordinate_unit': 'nm',
               'frame_base': 1, 'pixel_size_nm': pixel}
     count = len(pipeline.read_localizations(exported, result).table)

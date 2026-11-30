@@ -235,7 +235,7 @@ class Workspace:
         morph=ttk.Frame(left); morph.grid(row=6,column=1,columnspan=3,sticky='w',padx=(7,0))
         self.label(morph,'Render pixel (nm)').pack(side='left',padx=(0,6))
         self.render_entry=self.entry(morph,self.render_pixel,6); self.render_entry.pack(side='left')
-        self.morph_button=self.button(morph,'Advanced…',lambda:self.edit_parameters('morphology'))
+        self.morph_button=self.button(morph,'指标与参数…' if self.lang=='zh' else 'Metrics & parameters…',lambda:self.edit_parameters('morphology'),width=19)
         self.morph_button.pack(side='left',padx=(6,0))
         ttk.Separator(left).grid(row=7,column=0,columnspan=4,sticky='ew',pady=6)
         self.label(left,'Scope').grid(row=8,column=0,sticky='w',pady=3)
@@ -506,6 +506,8 @@ class Workspace:
             title=self.t('MorphoLibJ parameters') if name=='morphology' else self.t('{method} parameters',method=title)
         dialog.title(title)
         dialog.geometry('820x620' if name=='ThunderSTORM' else '750x440')
+        if name=='morphology':
+            dialog.geometry('850x700')
         dialog.minsize(600,340)
         dialog.transient(self.root)
         dialog.grab_set()
@@ -531,6 +533,8 @@ class Workspace:
             self.label(panel,label).grid(row=0,column=index,sticky='w',padx=5,pady=(0,4))
         fields={}
         for row,field in enumerate(parameters.FIELDS[name],1):
+            if field.kind=='metrics':
+                continue
             unit=field.unit.split(' / ')[-1 if language else 0]
             self.label(panel,field.zh if language else field.en).grid(row=row,column=0,sticky='w',padx=5,pady=3)
             self.label(panel,unit,style='Hint.TLabel').grid(row=row,column=1,sticky='w',padx=5,pady=3)
@@ -546,8 +550,43 @@ class Workspace:
             default=parameters.display(defaults.get(field.key)) or self.t('Not specified')
             ttk.Label(panel,text=default,wraplength=144,style='Hint.TLabel').grid(row=row,column=3,sticky='w',padx=5,pady=3)
 
+        metric_vars={}
+        if name=='morphology':
+            row=len(parameters.FIELDS[name])+1
+            note=('ObjectLabel and LocalizationCount are always saved. Counts use the rows entering quantification. '
+                  'Each merged or linked row counts once.' if not language else
+                  '始终保存 ObjectLabel 和 LocalizationCount。计数基于进入定量的定位表，每条合并或连接后的记录计一次。')
+            ttk.Label(panel,text=note,wraplength=720,justify='left').grid(
+                row=row,column=0,columnspan=4,sticky='ew',padx=5,pady=(12,5))
+            shortcuts=ttk.Frame(panel)
+            shortcuts.grid(row=row+1,column=0,columnspan=4,sticky='w',padx=5,pady=(0,5))
+
+            def select_metrics(keys):
+                for key,variable in metric_vars.items():
+                    variable.set(key in keys)
+
+            for label,keys in (
+                    ('全部指标' if language else 'All metrics', [item['key'] for item in parameters.METRICS]),
+                    ('审计默认指标' if language else 'Audit metrics', parameters.METRIC_DEFAULTS),
+                    ('只输出定位计数' if language else 'Counts only', [])):
+                ttk.Button(shortcuts,text=label,command=lambda selected=keys:select_metrics(selected)).pack(side='left',padx=(0,6))
+            ttk.Label(panel,text='测量指标' if language else 'Measurement').grid(
+                row=row+2,column=0,columnspan=2,sticky='w',padx=5,pady=(5,2))
+            self.label(panel,'Unit').grid(row=row+2,column=2,sticky='w',padx=5)
+            self.label(panel,'Audit default').grid(row=row+2,column=3,sticky='w',padx=5)
+            for index,item in enumerate(parameters.METRICS,row+3):
+                variable=tk.BooleanVar(value=item['key'] in current['metrics'])
+                metric_vars[item['key']]=variable
+                ttk.Checkbutton(panel,text=item['zh' if language else 'en'],variable=variable).grid(
+                    row=index,column=0,columnspan=2,sticky='w',padx=5,pady=3)
+                ttk.Label(panel,text=item['unit'],style='Hint.TLabel').grid(row=index,column=2,sticky='w',padx=5)
+                ttk.Label(panel,text=('选中' if language else 'Selected') if item['default']=='1' else '—',
+                          style='Hint.TLabel').grid(row=index,column=3,sticky='w',padx=5)
+
         def apply():
             edits={key:variable.get() for key,variable in fields.items()}
+            if name=='morphology':
+                edits['metrics']=[key for key,variable in metric_vars.items() if variable.get()]
             try:
                 candidate=deepcopy(profile.config)
                 parameters.set_values(candidate,name,edits)

@@ -1,11 +1,25 @@
 """Shared parameter fields and portable presets for the desktop workspace."""
 from copy import deepcopy
 from dataclasses import dataclass, replace
+import csv
 import json
 import re
 
 import runner
 import raw_crop
+
+with (runner.B/'shared/morphology-metrics.tsv').open(encoding='utf-8', newline='') as stream:
+    METRICS = tuple(csv.DictReader(stream, delimiter='\t'))
+METRIC_DEFAULTS = [item['key'] for item in METRICS if item['default'] == '1']
+
+
+def parse_metrics(value):
+    if value is None:
+        return METRIC_DEFAULTS.copy()
+    if (not isinstance(value, list) or not all(isinstance(key, str) for key in value)
+            or len(set(value)) != len(value) or set(value)-{item['key'] for item in METRICS}):
+        raise ValueError('Choose distinct MorphoLibJ 2D measurements from the list.')
+    return value.copy()
 
 
 @dataclass(frozen=True)
@@ -96,6 +110,7 @@ MORPHOLOGY = (
     Field('connectivity', 'Connectivity', '连通性', 'neighbors / 邻域', 'connect'),
     Field('min_area_nm2', 'Minimum object area', '最小对象面积', 'nm²', 'nonnegative'),
     Field('exclude_border', 'Exclude border objects', '排除接触边缘的对象', kind='bool'),
+    Field('metrics', 'MorphoLibJ measurements', 'MorphoLibJ 测量指标', kind='metrics'),
 )
 TS_POSTFIT = (
     Field('formula', 'Filter expression', '质量过滤表达式', kind='text', optional=True),
@@ -196,6 +211,8 @@ def display(value):
 
 
 def parse_field(field, value):
+    if field.kind == 'metrics':
+        return parse_metrics(value)
     text = display(value).strip()
     if not text and field.optional:
         return None
@@ -245,7 +262,8 @@ def values(config, panel):
     if panel == 'ThunderSTORM':
         return {'camera_pixel': config['input']['pixel_size_nm'], **fields_from_macros(config['localization'])}
     if panel == 'morphology':
-        return {'render_pixel': config['render']['pixel_size_nm'], 'exclude_border': False, **config['morphology']}
+        return {'render_pixel': config['render']['pixel_size_nm'], 'exclude_border': False,
+                'metrics': METRIC_DEFAULTS.copy(), **config['morphology']}
     drift = config['drift']
     options = drift.get('parameters', {})
     if panel == 'meanshift':
@@ -304,6 +322,7 @@ def portable_preset(config, modules):
     config['output_dir'] = 'results/morstorm-preset'
     config['drift'].pop('official', None)
     config['morphology']['enabled'] = 'morphology' in modules
+    config['morphology']['metrics'] = parse_metrics(config['morphology'].get('metrics'))
     config['morphology'].pop('fiji_dir', None)
     config.pop('local_b_provider_dir', None)
     config.pop('table_python', None)

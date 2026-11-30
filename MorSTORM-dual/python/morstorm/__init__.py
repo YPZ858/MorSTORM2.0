@@ -1,5 +1,5 @@
 """MorSTORM dual-language upgrade. Canonical coordinates: nm; frames: 1-based."""
-__version__ = "0.6.0rc2"
+__version__ = "0.6.0rc3"
 from .pipeline import run
 from .drift import register_drift
 

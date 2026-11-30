@@ -79,6 +79,45 @@ class Drift(unittest.TestCase):
 
 
 class Pipeline(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("MORSTORM_FIJI"), "Set MORSTORM_FIJI for real MorphoLibJ integration")
+    def test_selected_metrics_and_complete_object_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            source = pd.read_csv(ROOT/"examples/demo_thunderstorm.csv")
+            source["note"] = 'comma, quote " and\nnew line'
+            source["row_id"] = np.arange(1000,1000+len(source))
+            path = folder/"localizations.csv"
+            source.to_csv(path,index=False)
+            cfg = {"input":{"path":str(path)}, "drift":{"method":"none"}, "render":{"pixel_size_nm":10},
+                   "morphology":{"fiji_dir":os.environ["MORSTORM_FIJI"], "metrics":["AREA","BOUNDING_BOX","MAX_INSCRIBED_DISK","ORIENTED_BOX"]}}
+            outputs = []
+            for name,metrics in (("selected",cfg["morphology"]["metrics"]), ("counts",[]), ("empty",cfg["morphology"]["metrics"])):
+                cfg["output_dir"] = str(folder/name)
+                cfg["morphology"].update(metrics=metrics, threshold=1e10 if name=="empty" else .2)
+                run(cfg)
+                objects = pd.read_csv(folder/name/"morphology.csv")
+                links = pd.read_csv(folder/name/"localization-objects.csv")
+                self.assertEqual(len(links),len(source))
+                self.assertTrue((links.note == source.note).all())
+                np.testing.assert_array_equal(links.source_row_id,source.row_id)
+                np.testing.assert_array_equal(links.row_id,np.arange(1,len(source)+1))
+                self.assertEqual(len(objects),0 if name=="empty" else 12)
+                self.assertEqual(int(objects.LocalizationCount.sum())+int((links.ObjectLabel==0).sum()),len(source))
+                labels = tifffile.imread(folder/name/"labels.tif")
+                np.testing.assert_array_equal(labels[links.label_row,links.label_col],links.ObjectLabel)
+                if name=="counts":
+                    self.assertEqual(list(objects),["Label","ObjectLabel","LocalizationCount"])
+                else:
+                    self.assertIn("Box.X.Min",objects)
+                    self.assertIn("InscrDisc.Center.X",objects)
+                    self.assertNotIn("Perimeter",objects)
+                if name=="selected":
+                    self.assertLess(objects["Box.X.Min"].min(),-280)
+                    self.assertGreater(objects["InscrDisc.Center.Y"].min(),300)
+                    self.assertLess(objects["OBox.Center.X"].min(),-280)
+                outputs.append(objects)
+            self.assertEqual(list(outputs[0]),list(outputs[2]))
+
     def test_explicit_method_and_output_override(self):
         with tempfile.TemporaryDirectory() as temp:
             cfg={'input':{'path':str(ROOT/'examples/demo_thunderstorm.csv')},
@@ -89,6 +128,7 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(manifest['status'],'preprocessing_only')
             self.assertEqual(manifest['drift']['method'],'none')
             self.assertTrue((out/'corrected.csv').is_file())
+            self.assertEqual(json.loads((out/'parameters.json').read_text())['drift']['method'],'none')
             self.assertFalse(Path(cfg['output_dir']).exists())
 
     def test_failed_run_records_error_and_existing_output_rejected(self):
@@ -98,6 +138,7 @@ class Pipeline(unittest.TestCase):
             with self.assertRaises(ValueError): run(cfg)
             manifest = json.loads((Path(cfg["output_dir"]) / "manifest.json").read_text())
             self.assertEqual(manifest["status"], "failed")
+            self.assertEqual(json.loads((Path(cfg["output_dir"])/"parameters.json").read_text())["drift"]["method"],"unknown")
             with self.assertRaises(FileExistsError): run(cfg)
 
     @unittest.skipUnless(os.environ.get("MORSTORM_FIJI"), "Set MORSTORM_FIJI for real MorphoLibJ integration")

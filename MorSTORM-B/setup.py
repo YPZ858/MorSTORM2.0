@@ -8,7 +8,7 @@ class BuildPy(build_py):
         super().run()
         root=Path(__file__).parent;target=Path(self.build_lib)/'morstorm_b/resources'
         target.mkdir(parents=True,exist_ok=True)
-        for name in ('morstorm-morphology.jar','thunderstorm.ijm','upstream_sources.lock.json'):
+        for name in ('morstorm-morphology.jar','thunderstorm.ijm','upstream_sources.lock.json','morphology-metrics.tsv'):
             copy2(root/'shared'/name,target/name)
         copy2(root/'LICENSE',target/'MEANSHIFT-LICENSE.txt')
         copy2(root/'THIRD_PARTY.md',target/'UPSTREAM-NOTICE.md')

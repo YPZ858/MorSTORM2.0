@@ -195,7 +195,9 @@ def configured_profile(profile, modules, pixel, period, camera, render_pixel):
         else:
             cfg['drift']['segment_frames'] = period
     if 'morphology' in modules:
+        from parameters import parse_metrics
         cfg['render']['pixel_size_nm'] = number(render_pixel,'Render pixel size')
+        cfg['morphology']['metrics'] = parse_metrics(cfg['morphology'].get('metrics'))
     if 'localize' in modules:
         crop = raw_crop.validate(cfg.get('raw_crop'))
         if crop:
@@ -427,11 +429,13 @@ def fingerprint(source, cancel):
 
 
 def run_item(job, source, folder, notify, cancel):
+    from run_records import save_object_map, save_parameters
     if cancel.is_set():
         raise JobCancelled()
     config = file_config(job,source,folder)
     config_path = folder/'run-config.json'
     save_json(config_path,config)
+    save_parameters(folder, config)
     frames = inspect_input(config)
     notify('inspection',frames)
     source_hash = fingerprint(source, cancel)
@@ -446,6 +450,7 @@ def run_item(job, source, folder, notify, cancel):
             raise JobCancelled()
         config['crop_applied'] = applied
         save_json(config_path, config)
+        save_parameters(folder, config)
         notify('crop', applied)
     args,env = command(job,config_path)
     python = Path(sys.executable)
@@ -490,6 +495,7 @@ def run_item(job, source, folder, notify, cancel):
         required.append('postfit.yaml')
     if any(not (folder/name).is_file() for name in required):
         raise RuntimeError('The selected modules did not produce all expected artifacts.')
+    save_object_map(folder, result)
     return {**result,'input_sha256':source_hash}
 
 
@@ -500,6 +506,9 @@ def run(job, notify, cancel=None):
         paths = inputs(job)
         check_dependencies(job)
         job.output.mkdir(parents=True,exist_ok=False)
+        from run_records import save_parameters
+        save_parameters(job.output, {**job.config, 'input': {**job.config['input'], 'path': str(job.source)},
+                                    'output_dir': str(job.output), 'input_mode': 'folder' if job.folder_mode else 'file'})
         report = {'engine':job.engine,'modules':list(job.modules),'input':str(job.source),
                   'input_mode':'folder' if job.folder_mode else 'file','status':'running','total':len(paths),'files':[]}
         report_path = job.output/'batch-report.json'

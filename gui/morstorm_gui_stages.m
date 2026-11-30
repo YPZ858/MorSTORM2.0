@@ -59,6 +59,7 @@ for k = 1:numel(cfg.modules)
         [image, rendering] = morstorm.render(t,cfg.render);
         morstorm.write_tiff(fullfile(folder,'density.tif'),image);
         writetable(t(:,{'x_nm','y_nm'}),fullfile(folder,'coordinates.csv'));
+        writetable(t,fullfile(folder,'quantification-localizations.csv'));
         save_json(fullfile(folder,'render.json'),rendering);
         result.render = rendering;
         result.morphology = morstorm.morphology(folder,rendering,cfg.morphology);

@@ -1,0 +1,19 @@
+key	en	zh	unit	columns	x_columns	y_columns	default
+PIXEL_COUNT	Pixel count	像素数量	pixels	PixelCount			0
+AREA	Area	面积	nm²	Area			1
+PERIMETER	Perimeter (Crofton)	周长（Crofton）	nm	Perimeter			1
+EULER_NUMBER	Euler number	欧拉数	1	EulerNumber			0
+CIRCULARITY	Circularity	圆度	1	Circularity			1
+BOUNDING_BOX	Bounding box	包围框	nm	Box.X.Min;Box.X.Max;Box.Y.Min;Box.Y.Max	Box.X.Min;Box.X.Max	Box.Y.Min;Box.Y.Max	0
+CENTROID	Centroid	质心	nm	Centroid.X;Centroid.Y	Centroid.X	Centroid.Y	1
+EQUIVALENT_ELLIPSE	Equivalent ellipse	等效椭圆	nm, °	Ellipse.Center.X;Ellipse.Center.Y;Ellipse.Radius1;Ellipse.Radius2;Ellipse.Orientation	Ellipse.Center.X	Ellipse.Center.Y	1
+ELLIPSE_ELONGATION	Ellipse elongation	椭圆伸长率	1	Ellipse.Elong			1
+CONVEXITY	Convex area and convexity	凸包面积和凸度	nm², 1	ConvexArea;Convexity			0
+MAX_FERET_DIAMETER	Maximum Feret diameter	最大 Feret 直径	nm, °	MaxFeretDiam;MaxFeretDiamAngle			1
+ORIENTED_BOX	Oriented bounding box	有向包围框	nm, °	OBox.Center.X;OBox.Center.Y;OBox.Length;OBox.Width;OBox.Orientation	OBox.Center.X	OBox.Center.Y	0
+ORIENTED_BOX_ELONGATION	Oriented box elongation	有向包围框伸长率	1	OBox.Elongation			0
+GEODESIC_DIAMETER	Geodesic diameter	测地直径	nm	GeodesicDiameter			0
+TORTUOSITY	Tortuosity	曲折度	1	Tortuosity			0
+MAX_INSCRIBED_DISK	Largest inscribed disk	最大内切圆	nm	InscrDisc.Center.X;InscrDisc.Center.Y;InscrDisc.Radius	InscrDisc.Center.X	InscrDisc.Center.Y	0
+AVERAGE_THICKNESS	Average thickness	平均厚度	nm	AverageThickness			0
+GEODESIC_ELONGATION	Geodesic elongation	测地伸长率	1	GeodesicElongation			0

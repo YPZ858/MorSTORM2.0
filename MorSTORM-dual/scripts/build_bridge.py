@@ -25,4 +25,5 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
     with ZipFile(root / "shared/morstorm-morphology.jar", "w", ZIP_DEFLATED) as z:
         z.write(Path(temp) / "MorstormMorphology.class", "MorstormMorphology.class")
         z.write(Path(temp) / "MorstormThunderstorm.class", "MorstormThunderstorm.class")
+        z.write(root / "shared/morphology-metrics.tsv", "morphology-metrics.tsv")
 print(root / "shared/morstorm-morphology.jar")

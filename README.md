@@ -10,6 +10,8 @@ Use **Crop by percentage…** for raw TIFF inputs, or **Import localizations…*
 
 ![English MorSTORM desktop workspace](docs/images/workspace-en.png)
 
+Open **Metrics & parameters…** to select MorphoLibJ measurements. Object tables include localization counts, and detailed maps link each object and reconstruction to its input rows. Result folders retain a readable parameter report and an importable preset. [Measurements and saved parameters](docs/MEASUREMENTS.md)
+
 | Capability | Variant A | Variant B |
 | --- | --- | --- |
 | Entry point | MATLAB or Python | Python without MATLAB |

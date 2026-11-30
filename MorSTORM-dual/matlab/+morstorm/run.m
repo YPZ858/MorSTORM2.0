@@ -28,9 +28,10 @@ safeConfig=cfg;
 if isfield(safeConfig,'drift')&&isfield(safeConfig.drift,'function')
     safeConfig.drift.function=func2str(safeConfig.drift.function);
 end
-manifest=struct('schema_version',1,'morstorm_version','0.6.0rc2','language','matlab',...
+manifest=struct('schema_version',1,'morstorm_version','0.6.0rc3','language','matlab',...
     'started_utc',utcnow(),'status','running','config',safeConfig,'matlab_version',version);
 save_json(fullfile(folder,'manifest.json'),manifest);
+save_json(fullfile(folder,'parameters.json'),safeConfig);
 try
     inp=cfg.input; manifest.input_sha256=sha256(inp.path);
     kind=morstorm.option(inp,'kind','localizations');
@@ -70,6 +71,7 @@ try
     [image,rendering]=morstorm.render(t,morstorm.option(cfg,'render',struct()));
     morstorm.write_tiff(fullfile(folder,'density.tif'),image);
     writetable(t(:,{'x_nm','y_nm'}),fullfile(folder,'coordinates.csv'));
+    writetable(t,fullfile(folder,'quantification-localizations.csv'));
     save_json(fullfile(folder,'render.json'),rendering);
     manifest.localizations=height(t); manifest.input_metadata=metadata;
     manifest.drift=diagnostics; manifest.render=rendering;

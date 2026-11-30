@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0-rc.3
+
+- Saves a readable bilingual parameter report, JSON snapshot, and reusable preset in desktop run folders and per-file results.
+- Adds 18 selectable native MorphoLibJ 2D feature groups, audit defaults, and counts-only output across A MATLAB, A Python, and B Python.
+- Handles empty measurement selections in MATLAB R2021a so counts-only output works for retained objects and empty segmentations.
+- Links every object to full quantification input rows, calibrated label pixels, frame numbers, and localization metadata. Object counts are checked against the assignment table.
+- Saves input localizations and pixel indices for each desktop ThunderSTORM reconstruction, including reconstruction-only runs.
+
 ## 0.6.0-rc.2
 
 - Adds percentage-based XY cropping for raw TIFF images and stacks in single-file and folder mode. The same region applies to every frame, and localization coordinates use the original image origin. The result includes the cropped TIFF and the applied bounds.

@@ -1,5 +1,15 @@
 # Release candidate checks
 
+## 0.6.0-rc.3
+
+On 2026-11-30, all 37 unit and integration tests passed on Windows with real Fiji/MorphoLibJ, ThunderSTORM, and Picasso. The new cases cover selected columns, counts-only output, empty segmentation, translated measurement coordinates, complete CSV records with multiline fields, source row IDs, and parameter snapshots for every desktop engine. Both built wheels were installed in an isolated target and completed selected native measurements and localization mapping.
+
+The original 561-channel TIFF was cropped to the central 256 × 256 region while retaining all 6,000 frames. With all 18 metric groups selected, B Python/ThunderSTORM completed all stages and produced 57 objects from 698 post-fitting rows. A MATLAB/Picasso completed all stages and produced 2,775 objects from 66,917 post-fitting rows. Each object's localization count matched its assignments, and the detailed maps covered both object and background rows.
+
+The same 66,917-row Picasso table was then reconstructed and measured through B Python, A Python, and A MATLAB. Object labels and row/frame associations matched exactly. All measurement values passed an absolute tolerance of 1e-8 and relative tolerance of 1e-10. Both desktop languages passed individual, all, and counts-only selection, preset save/import across A/B, audit restoration, and minimum-window layout checks.
+
+The release review found that MATLAB R2021a rejected the empty metrics argument in counts-only mode during Base64 encoding. Empty arguments now retain their empty encoding. A dedicated MATLAB regression passed for both 12 retained objects and an empty segmentation, including the saved parameter and object-map outputs.
+
 ## 0.6.0-rc.2
 
 On Windows, all 33 unit and integration tests passed, including real ThunderSTORM, Picasso, and MorphoLibJ calls. Both desktop languages were checked for Fiji path persistence, crop presets across A/B, direct CSV or HDF5 import and reconstruction, the last-used parameter prompt, and cancellation during localization through Stop or Exit.

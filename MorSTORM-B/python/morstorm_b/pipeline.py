@@ -88,7 +88,7 @@ def run(config, method=None, output_dir=None):
     output = (base / output).resolve()
     # One run, one fresh directory: no stale morphology tables after failures.
     output.mkdir(parents=True, exist_ok=False)
-    manifest = {"schema_version": 1, "morstorm_version": "0.6.0rc2", "language": "python", "variant": "B", "matlab_required": False,
+    manifest = {"schema_version": 1, "morstorm_version": "0.6.0rc3", "language": "python", "variant": "B", "matlab_required": False,
                 "started_utc": datetime.now(timezone.utc).isoformat(), "status": "running",
                 "config": cfg, "python": platform.python_version(), "packages": {}}
     for pkg in ("numpy", "scipy", "pandas", "numba", "tifffile", "h5py", "picassosr"):
@@ -97,6 +97,7 @@ def run(config, method=None, output_dir=None):
     def save_manifest():
         (output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     save_manifest()
+    (output / "parameters.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
     try:
         inp = cfg["input"]
         manifest["input_sha256"] = _sha256(inp["path"])
@@ -114,6 +115,7 @@ def run(config, method=None, output_dir=None):
         image, rendering = render(locs.table, cfg.get("render", {}))
         tifffile.imwrite(output / "density.tif", image, photometric="minisblack", metadata=None)
         locs.table[["x_nm", "y_nm"]].to_csv(output / "coordinates.csv", index=False, float_format="%.17g")
+        locs.table.to_csv(output / "quantification-localizations.csv", index=False, float_format="%.17g")
         (output / "render.json").write_text(json.dumps(rendering, indent=2), encoding="utf-8")
         manifest.update({"localizations": len(locs.table), "input_metadata": locs.metadata,
                          "drift": diagnostics, "render": rendering})

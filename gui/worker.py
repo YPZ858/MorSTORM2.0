@@ -49,6 +49,7 @@ def run(package, config_path):
             image, rendering = pipeline.render(locs.table, config['render'])
             tifffile.imwrite(output/'density.tif', image, photometric='minisblack', metadata=None)
             locs.table[['x_nm','y_nm']].to_csv(output/'coordinates.csv', index=False, float_format='%.17g')
+            locs.table.to_csv(output/'quantification-localizations.csv', index=False, float_format='%.17g')
             (output/'render.json').write_text(json.dumps(rendering,indent=2),encoding='utf-8')
             result['render'] = rendering
             result['morphology'] = pipeline.morphology(output, rendering, config['morphology'])

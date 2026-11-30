@@ -1,5 +1,6 @@
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -17,6 +18,55 @@ import runner
 
 
 class ParameterPresets(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('MORSTORM_MATLAB') and os.environ.get('MORSTORM_FIJI'),
+                         'Set MORSTORM_MATLAB and MORSTORM_FIJI for real MATLAB GUI integration')
+    def test_matlab_counts_only_and_empty_object_map(self):
+        profile = runner.load_profile('cached', 'ThunderSTORM', 'meanshift')
+        fields = parameters.values(profile.config, 'morphology')
+        fields['metrics'] = []
+        with tempfile.TemporaryDirectory() as directory:
+            source = runner.B/'examples/demo_thunderstorm.csv'
+            for threshold, expected_count in ((.2, 12), (1e10, 0)):
+                fields['threshold'] = threshold
+                parameters.set_values(profile.config, 'morphology', fields)
+                job = runner.make_job(profile, 'A MATLAB', str(source), False, ('morphology',), directory, 160, 8, None, 10)
+                events = []
+                runner.run(job, lambda kind,value: events.append((kind,value)))
+                self.assertEqual(events[-1][0], 'complete', events[-1])
+                report = events[-1][1]
+                self.assertEqual(report['status'], 'complete', report)
+                folder = job.output/report['files'][0]['output']
+                mapping = json.loads((folder/'object-map.json').read_text(encoding='utf-8'))
+                columns = json.loads((folder/'measurement-columns.json').read_text(encoding='utf-8'))
+                self.assertEqual(columns['metrics'], [])
+                self.assertEqual(mapping['objects'], expected_count)
+                self.assertEqual(mapping['assigned_localizations']+mapping['unassigned_localizations'], 960)
+
+    def test_selected_metrics_are_shared_and_preserved_in_run_records(self):
+        from run_records import save_parameters
+        profile = runner.load_profile('cached', 'ThunderSTORM', 'meanshift')
+        incoming = parameters.values(profile.config, 'morphology')
+        incoming['metrics'] = ['AREA', 'BOUNDING_BOX', 'MAX_INSCRIBED_DISK']
+        parameters.set_values(profile.config, 'morphology', incoming)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'input.csv').write_text('frame,x [nm],y [nm]\n1,0,0\n', encoding='utf-8')
+            for engine in runner.ENGINES:
+                job = runner.make_job(profile, engine, 'input.csv', False, ('morphology',), directory, 103.5, 8, None, 10)
+                config = runner.file_config(job, root/'input.csv', root)
+                save_parameters(root, config)
+                saved = json.loads((root/'parameters.json').read_text(encoding='utf-8'))
+                self.assertEqual(saved['morphology']['metrics'], incoming['metrics'])
+                self.assertEqual(saved['parameter_details']['morphology']['metrics'], incoming['metrics'])
+                self.assertIn('nm²', (root/'parameters.md').read_text(encoding='utf-8'))
+                imported, stages = parameters.import_preset(root/'parameters-preset.json', 'Picasso')
+                self.assertEqual(stages, ('morphology',))
+                self.assertEqual(imported.config['morphology']['metrics'], incoming['metrics'])
+        for invalid in (['UNKNOWN'], ['AREA', 'AREA'], 'AREA', [1]):
+            with self.assertRaises(ValueError):
+                parameters.parse_metrics(invalid)
+        self.assertEqual(parameters.parse_metrics([]), [])
+
     def test_percent_crop_preserves_frames_and_restores_coordinates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
