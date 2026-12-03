@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 import csv
 import json
+import math
 import re
 
 import runner
@@ -57,7 +58,7 @@ PICASSO_FIT = (
 )
 PICASSO_DEFAULTS = {'fit_eps': 0.001, 'fit_max_it': 100, 'fit_method': 'sigma'}
 TS_CAMERA = (
-    Field('offset', 'Camera offset', '相机偏置', 'ADU', 'nonnegative'),
+    Field('offset', 'Camera offset', '相机偏置', 'ADU', 'real'),
     Field('photons2adu', 'Photoelectrons per A/D count', '每 ADU 对应光电子数', 'e⁻/ADU'),
     Field('isemgain', 'Enable EM gain', '启用 EM 增益', kind='bool', optional=True),
     Field('gainem', 'EM gain factor', 'EM 增益倍数', '×', optional=True),
@@ -213,6 +214,14 @@ def display(value):
 def parse_field(field, value):
     if field.kind == 'metrics':
         return parse_metrics(value)
+    if field.kind == 'real':
+        try:
+            result = float(value)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f'{field.en}: enter a finite number.') from error
+        if not math.isfinite(result):
+            raise ValueError(f'{field.en}: enter a finite number.')
+        return result
     text = display(value).strip()
     if not text and field.optional:
         return None
@@ -393,6 +402,10 @@ def import_preset(path, backend_hint):
                 resolved['raw_crop'] = crop
         for panel in panels:
             set_values(resolved, panel, values(incoming, panel))
+        if mode=='raw' and backend=='ThunderSTORM' and 'camera_reference' in config:
+            from camera_reference import matches_settings
+            if matches_settings(values(resolved,backend),config['camera_reference']):
+                resolved['camera_reference']=deepcopy(config['camera_reference'])
         for key, panel in (('postfit', f'{backend} postfit'), ('reconstruction', 'reconstruction')):
             if key in config:
                 set_values(resolved, panel, values(incoming, panel))

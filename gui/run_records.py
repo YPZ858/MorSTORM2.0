@@ -29,6 +29,8 @@ def save_parameters(folder, config):
     snapshot['snapshot_written_utc'] = datetime.now(timezone.utc).isoformat()
     runner.save_json(folder/'parameters.json', snapshot)
     runner.save_json(folder/'parameters-preset.json', parameters.portable_preset(config, modules))
+    if config.get('camera_reference'):
+        runner.save_json(folder/'camera-reference.json', config['camera_reference'])
 
     def cell(value):
         text = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else parameters.display(value)
@@ -44,6 +46,13 @@ def save_parameters(folder, config):
                        ('Crop percent / 裁剪比例', config.get('raw_crop')),
                        ('Applied crop / 实际裁剪范围', config.get('crop_applied'))):
         lines.append(f'| {key} | {cell(value)} |')
+    if config.get('camera_reference'):
+        lines.extend(['', 'Camera reference / 数据驱动参数参考', '',
+                      'Estimated parameters / 预估参数: offset, photons2adu.',
+                      'Model encoding settings / 模型编码设置: isemgain, gainEM, readoutnoise, quantumEfficiency.',
+                      'Count basis / 计数尺度: noise-equivalent effective counts / 噪声等效计数。',
+                      'See camera-reference.json for the data source, fit diagnostics, assumptions, and uncertainty.',
+                      '数据来源、拟合诊断、假设及不确定度保存在 camera-reference.json。'])
     for panel in panels:
         lines.extend(['', f'## {panel}', '', parameters.FIXED[panel][0], '', parameters.FIXED[panel][1], '',
                       '| Parameter | 参数 | Unit / 单位 | Value / 数值 |', '| --- | --- | --- | --- |'])

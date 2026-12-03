@@ -120,6 +120,7 @@ class Workspace:
         self.controls = []
         self.parameter_edits = {}
         self.crop_region = None
+        self.camera_reference = None
         self.profile = None
         self.job = self.current = None
         self.offsets = {}
@@ -254,10 +255,13 @@ class Workspace:
         self.save_button=self.button(presets,'Save preset as…',self.save_preset)
         self.save_button.pack(side='left',padx=(0,5))
         self.button(presets,'Restore audit values',self.restore_audit).pack(side='left')
-        quick=ttk.Frame(left); quick.grid(row=13,column=0,columnspan=3,sticky='ew',pady=(0,5))
+        quick=ttk.Frame(left); quick.grid(row=13,column=0,columnspan=4,sticky='ew',pady=(0,5))
         self.button(quick,'Import localizations…',self.import_localizations).pack(side='left',padx=(0,6))
         self.last_button=self.button(quick,'Load last parameters',lambda:self.import_preset(self.last_preset))
         self.last_button.pack(side='left')
+        self.camera_reference_button=self.button(
+            quick,'预估 offset / photons2adu…' if self.lang=='zh' else 'Estimate offset / photons2adu…',self.edit_camera_reference)
+        self.camera_reference_button.pack(side='left',padx=(6,0))
         hint=ttk.Label(left,textvariable=self.hint,style='Hint.TLabel',wraplength=470,justify='left')
         hint.grid(row=14,column=0,columnspan=4,sticky='ew',pady=(2,6))
         preview=ttk.Label(left,textvariable=self.preview,style='Preview.TLabel',wraplength=470,justify='left')
@@ -331,6 +335,10 @@ class Workspace:
                 edits=self.parameter_edits.get(parameters.section_key(panel,backend))
                 if edits or panel in parameters.STAGE_DEFAULTS:
                     parameters.set_values(self.profile.config,panel,edits or parameters.values(self.profile.config,panel))
+            if raw and backend=='ThunderSTORM' and self.camera_reference:
+                from camera_reference import matches_settings
+                if matches_settings(parameters.values(self.profile.config,backend),self.camera_reference):
+                    self.profile.config['camera_reference']=deepcopy(self.camera_reference)
         except (OSError,ValueError) as error:
             self.profile=None
             self.detail.set(str(error))
@@ -351,6 +359,7 @@ class Workspace:
         self.crop_button.configure(text=self.t('Crop active…' if raw and self.crop_region else 'Crop by percentage…'))
         for widget,on in ((self.engine_combo,self.version.get()=='A'),(self.loc_combo,raw),(self.camera_button,raw and ready),
                           (self.crop_button,raw and ready),
+                          (self.camera_reference_button,raw and ready and backend=='ThunderSTORM'),
                           (self.method_combo,drift),(self.preset_combo,(drift or postfit) and not raw),(self.period_entry,drift),
                           (self.drift_button,drift and ready),(self.morph_button,morph and ready),
                           (self.postfit_button,postfit and ready),(self.reconstruct_button,reconstruct and ready),
@@ -359,6 +368,8 @@ class Workspace:
             widget.state(['!disabled'] if on else ['disabled'])
         self.update_hint()
         lines=[self.t('Algorithm parameters are shared by A and B.'),self.t('Confirm camera calibration and segmentation for new data.')]
+        if self.profile and self.profile.config.get('camera_reference'):
+            lines.append('offset / photons2adu 预估 · 噪声等效计数' if self.lang=='zh' else 'Estimated offset / photons2adu · noise-equivalent counts')
         if self.profile and drift:
             if self.profile.method=='meanshift':
                 p=parameters.values(self.profile.config,'meanshift')
@@ -397,6 +408,10 @@ class Workspace:
         if path:
             self.output.set(path)
             self.out_entry.xview_moveto(1)
+
+    def edit_camera_reference(self):
+        from camera_dialog import CameraReferenceDialog
+        CameraReferenceDialog(self)
 
     def edit_crop(self):
         dialog = tk.Toplevel(self.root)
@@ -610,6 +625,7 @@ class Workspace:
     def restore_audit(self):
         self.parameter_edits.clear()
         self.crop_region = None
+        self.camera_reference = None
         self.sync(reset=True)
         self.detail.set(self.t('Audit parameters restored.'))
 
@@ -633,6 +649,7 @@ class Workspace:
         self.preset.set(profile.backend)
         self.method.set(next(label for label,method in runner.METHODS.items() if method==profile.method))
         self.crop_region = profile.config.get('raw_crop')
+        self.camera_reference = profile.config.get('camera_reference')
         self.sync(reset=True)
         self.pixel.set(parameters.display(profile.config['input']['pixel_size_nm']))
         self.detail.set(self.t('Preset imported: {name}',name=Path(path).name))

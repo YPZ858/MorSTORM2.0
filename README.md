@@ -10,6 +10,8 @@ Use **Crop by percentage…** for raw TIFF inputs, or **Import localizations…*
 
 ![English MorSTORM desktop workspace](docs/images/workspace-en.png)
 
+**Estimate offset / photons2adu…** estimates these two ThunderSTORM parameters from the raw stack on a noise-equivalent count scale, with clipping detection, uncertainty, and held-out noise checks. The other four camera fields encode this effective-count model; they are not separately estimated. Apply the reference to the shared A/B settings and save its provenance and preset. [Camera reference guide](docs/CAMERA_REFERENCE.md)
+
 Open **Metrics & parameters…** to select MorphoLibJ measurements. Object tables include localization counts, and detailed maps link each object and reconstruction to its input rows. Result folders retain a readable parameter report and an importable preset. [Measurements and saved parameters](docs/MEASUREMENTS.md)
 
 | Capability | Variant A | Variant B |

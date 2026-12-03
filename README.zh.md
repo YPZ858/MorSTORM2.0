@@ -6,6 +6,8 @@ MorSTORM 支持定位、漂移校正和形态分析三个模块。界面顶部�
 
 ![MorSTORM 中文工作台](docs/images/workspace-zh.png)
 
+选择 ThunderSTORM 后，可用 **预估 offset / photons2adu…** 根据当前 raw 数据预估这两个参数，采用噪声等效计数尺度。其余四个相机字段用于编码这一等效模型，不是分别预估的物理标定值。程序识别饱和区域，给出统计区间和独立帧对验证结果，并可应用到 A/B 共用配置及保存预设。[数据驱动相机参考](docs/CAMERA_REFERENCE.md)
+
 在形态分析旁打开 **指标与参数…**，可选择 MorphoLibJ 的 18 组二维测量指标。定量表保留每个 Object 的定位数量，明细表对应到具体帧、坐标和原定位字段。结果目录自动保存参数报告、JSON 快照和可重新导入的预设。[指标、定位关联和参数记录](docs/MEASUREMENTS.md)
 
 | 能力 | A 版 | B 版 |

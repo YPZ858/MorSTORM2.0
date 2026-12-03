@@ -487,6 +487,8 @@ def run_item(job, source, folder, notify, cancel):
     result = json.loads((folder/'stage-result.json').read_text(encoding='utf-8-sig'))
     if 'crop_applied' in config:
         result['raw_crop'] = config['crop_applied']
+    if config.get('camera_reference'):
+        result['camera_reference'] = config['camera_reference']
     required = [name for stage in job.modules for name in ARTIFACTS.get(stage,())]
     if 'localize' in job.modules:
         required.append(result['localization']['output'])

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Adds a bilingual assistant to estimate ThunderSTORM `offset` and `photons2adu`, using sampled pair differences and tiled Fourier noise statistics.
+- Reports clipping, statistical uncertainty, held-out prediction error, spectral sensitivity, and temporal stability. Supported references can be applied to shared A/B settings and exported as presets.
+- Separates the two estimates from four effective-count model settings in the interface, presets, reports, and manifests. Records the count basis and source diagnostics with run parameters. Camera offset accepts signed effective offsets.
+
 ## 0.6.0-rc.3
 
 - Saves a readable bilingual parameter report, JSON snapshot, and reusable preset in desktop run folders and per-file results.
