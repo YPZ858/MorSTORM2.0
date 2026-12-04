@@ -23,15 +23,17 @@ for k = 1:numel(cfg.modules)
         [~,name,extension] = fileparts(inp.path);
         result.localization = struct('backend',cfg.localization.backend,'output',[name extension]);
     end
-    if any(strcmp(module, {'postfit','reconstruct'}))
-        inputFile = fullfile(folder,[module '-source.json']);
+    if any(strcmp(module, {'pre_drift_postfit','postfit','reconstruct'}))
+        prefix = module;
+        if strcmp(module,'pre_drift_postfit'), prefix = 'pre-drift'; end
+        inputFile = fullfile(folder,[prefix '-source.json']);
         save_json(inputFile,inp);
         morstorm.process({cfg.table_python,fullfile(fileparts(mfilename('fullpath')),'table_stages.py'), ...
-            module,inputFile,path,folder},fullfile(folder,[module '-worker.log']),3700);
-        stage = jsondecode(fileread(fullfile(folder,[module '-result.json'])));
+            module,inputFile,path,folder},fullfile(folder,[prefix '-worker.log']),3700);
+        stage = jsondecode(fileread(fullfile(folder,[prefix '-result.json'])));
         inp = stage.input;
         result.(module) = stage.metadata;
-        if strcmp(module, 'postfit'), loaded = false; end
+        if any(strcmp(module, {'pre_drift_postfit','postfit'})), loaded = false; end
     end
     if ~loaded
         [t, metadata] = morstorm.read_localizations(inp.path, inp);
@@ -39,8 +41,12 @@ for k = 1:numel(cfg.modules)
         loaded = true;
     end
     if strcmp(module, 'drift')
+        reportPath = fullfile(folder,'fitting-quality.json');
+        morstorm.process({cfg.table_python,fullfile(fileparts(mfilename('fullpath')),'input_quality.py'), ...
+            inp.path,'--report',reportPath},fullfile(folder,'fitting-quality.log'),600);
+        result.fitting_quality = jsondecode(fileread(reportPath));
         frameOffset = 0;
-        if isfield(cfg,'raw_skip_frames') && cfg.raw_skip_frames > 0
+        if (isfield(cfg,'raw_skip_frames') && cfg.raw_skip_frames > 0) || any(strcmp(cfg.modules,'pre_drift_postfit'))
             frameOffset = min(t.frame)-1;
         end
         driftTable = t;

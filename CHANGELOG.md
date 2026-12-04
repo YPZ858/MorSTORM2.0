@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Adds independent, optional **Pre-drift cleanup** (`pre_drift_postfit`) and **Post-drift refinement** (`postfit`) panels for ThunderSTORM and Picasso. Both default to off; existing `postfit` presets retain their post-drift meaning.
+- Checks available fitting intensity, width, and uncertainty fields immediately before drift. Invalid values fail the file with `fitting-quality.json` diagnostics instead of silently removing rows; coordinate-only tables remain supported.
+- Reduces B MeanShift temporary allocations while preserving pair order, numerical reductions, and stopping rules. Adds pair preparation, iteration, precision, and solver progress to the desktop workspace.
+- Adds a per-file timeout in minutes beside elapsed timing (`0` disables it), covering preflight, crop, and worker execution. Folder runs continue after `timed_out` files and retain available artifacts; global Stop cancels the whole batch. Blocked parent OS I/O observes the deadline at its next checkpoint.
+- Adds **Continue after errors** beside the timeout (`continue_on_error`, default false). Ordinary failures retain their reasons and stop the batch with `stopped_on_error` unless enabled; remaining files are unstarted, not cancelled. Timeouts always continue independently of this option.
+- Uses a shared writable `.morstorm-numba-cache` beside run folders unless a nonempty `NUMBA_CACHE_DIR` exists, avoiding restricted-installation cache probes and reusing compiled kernels without changing scientific parameters. Makes the workflow/input pane scrollable at 1050 × 740 while keeping timing visible on the right.
 - Replaces ThunderSTORM free-text method names with native filter, detector, estimator, fitting-method, and visualization menus. Shows the selected modules' controls and native defaults. Gaussian filter sigma and initial PSF sigma can be set independently through a scoped native UI adapter.
 - Adds a shared A/B initial-frame exclusion setting for single TIFFs and folders. Combines temporal trimming with percentage cropping, applies the exclusion to camera-reference sampling, and exports original frame numbers, including drift trajectories.
 - Adds a bilingual assistant to estimate ThunderSTORM `offset` and `photons2adu`, using sampled pair differences and tiled Fourier noise statistics.

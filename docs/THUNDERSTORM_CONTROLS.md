@@ -32,8 +32,26 @@ For author-compatible drift routines, MorSTORM temporarily reindexes the retaine
 
 Camera-reference estimation uses the same initial-frame exclusion and the current XY crop. The estimate reports sampled original frame numbers. Skipping a known constant prefix does not establish the quality of the remaining frames: inspect any subsequent saturation and fitted-localization quality before quantification.
 
+## Pre-drift and post-drift cleanup
+
+**Pre-drift cleanup** runs before drift correction, and **Post-drift refinement** runs after it. Each has its own **Advanced…** panel, with independent ThunderSTORM quality expressions, duplicate removal, density filters, and merge settings. For Picasso, each panel provides photon and XY-precision bounds and native Link. The panels share the selected localization backend, or **Table backend** when fitting is off. Both stages are optional and off by default. Existing `postfit` presets retain their post-drift position; the new `pre_drift_postfit` section is separate. Cleanup can also run alone on an imported table.
+
+Before drift, a numerical-validity check requires fitted intensity, width, and uncertainty fields to be finite and positive when present. Invalid rows fail the file with diagnostic counts in `fitting-quality.json`; they are not automatically discarded. Coordinate-only tables remain supported. Configure a quality filter explicitly to remove invalid fits, or skip a confirmed bad acquisition prefix. The pre-drift and post-drift result prefixes are `pre-drift` and `postfit`; each stage saves settings, a processing log, and row-count statistics.
+
+B MeanShift now reports pair preparation, iterations, precision, and solving while reducing temporary allocations without changing its numerical results. **Per-file timeout (min)** beside elapsed timing defaults to `0` (off). A timed-out file retains available artifacts and folder processing always continues. The per-file budget covers preflight, crop, and worker execution, with checkpoint-based response for blocked parent OS I/O.
+
+The adjacent **Continue after errors** checkbox defaults to off. Ordinary failures are recorded with their reasons and stop the batch as `stopped_on_error`, leaving the remaining files unstarted; enable it to continue after those failures. Timeouts always continue independently of the checkbox. **Stop** cancels the whole batch. See [desktop operation](INSTALL.md#start-the-desktop-workspace) for details.
+
 ## 中文操作
 
 在定位器选择 ThunderSTORM 后，打开其 **高级参数…**。滤波器、检测器、估计器、拟合方法及定位渲染器均提供原版名称的下拉菜单。切换方法后只显示相应参数；**原版默认值** 对应当前方法的默认值。主界面的 **恢复审计参数** 仍恢复之前的实测预设。高斯滤波 sigma 与 PSF 初始 sigma 可以分别设置；三维像散估计器需要另选标定 YAML 文件。定位以批处理运行，保存重建 TIFF 请使用独立的重建模块。
 
 在 **处理范围** 旁填写 **跳过开头帧数**。`0` 表示全部保留，`6` 表示从原始第 7 帧开始。单文件及文件夹模式均支持，A/B 使用同一预设。可与按比例裁剪同时使用。结果目录记录保留范围和帧映射，原始 TIFF 保留；定位表和漂移表输出原始帧号。漂移算法内部使用重新编号的时间轴，结果会映射回原帧号。相机参数预估也使用相同的跳帧范围。
+
+**漂移前清理** 与 **漂移后精修** 各有独立的 **高级参数…** 面板，分别在漂移前、后运行，也可以单独处理导入表。ThunderSTORM 提供质量表达式、同帧去重、密度过滤和合并；Picasso 提供光子数、XY 定位精度过滤及原版 Link。两个阶段默认关闭，旧预设的 `postfit` 保留漂移后含义；漂移前设置保存在独立的 `pre_drift_postfit` 中。两个阶段分别输出 `pre-drift` 和 `postfit` 前缀的文件、设置、处理日志及行数统计。
+
+漂移前检查已有的拟合强度、宽度和定位不确定度字段，要求有限且大于零。异常定位会使文件失败，并在 `fitting-quality.json` 记录计数，不会自动删除。无质量字段的纯坐标表仍可使用。需要删除异常定位时，请显式配置漂移前质量过滤，或排除已确认异常的开头帧。B 版 MeanShift 在保持数值结果的同时减少临时分配，并报告配对、迭代、精度和求解进度。
+
+用时显示旁的 **每文件超时（分钟）** 默认 `0`，表示关闭。计时覆盖预检、裁剪和后端运行；超时记为 `timed_out`，保留已有产物后始终继续下一个文件。父进程的操作系统读写若阻塞，只能在下一检查点响应超时，不提供硬实时保证。
+
+旁边的 **报错后跳过并继续** 默认不勾选：普通错误记录失败原因后停止批次，状态为 `stopped_on_error`，其余文件记为未开始而非取消；勾选后继续处理下一个文件。超时始终继续，不受该选项影响。**中止** 会取消整个批次。[完整操作说明](INSTALL.md#start-the-desktop-workspace)

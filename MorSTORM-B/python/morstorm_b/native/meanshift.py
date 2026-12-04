@@ -52,16 +52,37 @@ def _pairs(a,b,radius,tmin,tmax,limit):
     return _pair_kernel(aa,bb,float(radius),float(tmin),float(tmax),int(limit))
 
 
-def _iterate(d,start,delta,maxiter):
+@njit(cache=True,fastmath=False,nogil=True)
+def _fill_selection(d,shift,delta,discount,selection):
+    for i in range(len(d)):
+        dx=d[i,0]-shift[0];dy=d[i,1]-shift[1]
+        squared=dx*dx+dy*dy
+        if d.shape[1]==3:
+            dz=d[i,2]-shift[2]
+            squared+=dz*dz/discount
+        selection[i]=np.sqrt(squared)<delta
+
+
+@njit(cache=True,fastmath=False,nogil=True)
+def _xy_radii(d,shift):
+    radii=np.empty(len(d))
+    for i in range(len(d)):
+        dx=d[i,0]-shift[0];dy=d[i,1]-shift[1]
+        radii[i]=np.sqrt(dx*dx+dy*dy)
+    return radii
+
+
+def _iterate(d,start,delta,maxiter,progress=None):
     shift=np.asarray(start,dtype=float).copy();change=np.ones(len(shift));iterations=0
+    # Preserve this floating-point value and NumPy's original reduction order.
     discount=np.sqrt(2.0)**2
+    selection=np.empty(len(d),dtype=np.bool_)
     while np.all(change!=0) and iterations<maxiter and not np.isnan(shift[0]):
-        residual=d-shift;squared=residual[:,0]**2+residual[:,1]**2
-        if d.shape[1]==3:squared+=residual[:,2]**2/discount
-        selection=np.sqrt(squared)<delta
-        selected=d[selection]
-        new=np.array([np.mean(selected[:,j].copy()) for j in range(len(shift))]) if len(selected) else np.full(len(shift),np.nan)
+        _fill_selection(d,shift,delta,discount,selection)
+        new=np.array([np.mean(d[:,j][selection]) for j in range(len(shift))]) if selection.any() else np.full(len(shift),np.nan)
         change=new-shift;shift=new;iterations+=1
+        if progress is not None and (iterations==1 or iterations%10==0):
+            progress(iterations)
     return shift,iterations
 
 
@@ -102,8 +123,7 @@ def _fit_width(x,y,start,upper):
 def _error(d,shift,delta,rmax,rho,ndata1,ndata2,frameson=None,prec=None,zprec=None):
     dim=d.shape[1]
     radial_input=d if dim==2 else d[np.abs(d[:,2]-shift[2])<delta]
-    residual=radial_input[:,:2]-shift[:2]
-    r=np.sqrt(residual[:,0]**2+residual[:,1]**2)
+    r=_xy_radii(radial_input,shift)
     binsize=delta/(10 if (r<delta).sum()<100 else 20)
     edges=colon(0,binsize,rmax)
     count=np.histogram(r,edges)[0].astype(float);mid=(edges[:-1]+edges[1:])*.5
@@ -160,31 +180,55 @@ def estimate(table,cfg):
     starts=mround(1+np.arange(nb)*(nf-width)/(nb-1)).astype(int);ends=np.minimum(nf,starts+width-1)
     groups=[np.column_stack((xyz[(frames>=a)&(frames<=b)],frames[(frames>=a)&(frames<=b)])) for a,b in zip(starts,ends)]
     if any(not len(g) for g in groups):raise ValueError('An original MeanShift alignment bin is empty')
+    callback=cfg.get('_progress')
+    def report(phase,**detail):
+        if callback is not None:
+            callback({'phase':phase,**detail})
+    report('prepare',localizations=len(table),bins=nb,total=nb*(nb-1)//2)
     area=np.ptp(xyz[:,0])*np.ptp(xyz[:,1]);radius=specs['rmax'];broad=specs['delta_broad'];maxiter=specs['maxiter']
-    ref=groups[0];auto=_pairs(ref,ref,radius,1,ref[:,-1].max(),100_000_000)
+    ref=groups[0]
+    report('extract',reference=True,localizations=len(ref),limit=100_000_000)
+    auto=_pairs(ref,ref,radius,1,ref[:,-1].max(),100_000_000)
     if not len(auto):raise ValueError('Author MeanShift auto-correlation has no pairs')
-    center,_=_iterate(auto,np.zeros(dim),broad,maxiter)
+    reference_info={'reference':True,'pairs':len(auto),'bytes':auto.nbytes,'maxiter':maxiter}
+    report('iterate',**reference_info,iteration=0)
+    center,_=_iterate(auto,np.zeros(dim),broad,maxiter,
+                      lambda iteration:report('iterate',**reference_info,iteration=iteration) if callback is not None else None)
     rho=len(ref)**2/area
+    report('precision',pairs=len(auto))
     _,auto_width,ntrue,_,zw=_error(auto,center,broad,radius,rho,len(ref),len(ref))
     precision=auto_width/np.sqrt(2);zprecision=zw/np.sqrt(2)
     narrow=precision*specs['delta_narrow_ratio'];on=(ntrue/2)/len(ref)+1
     limit=2*len(auto);shifts=np.zeros((nb,nb,dim));errors=np.zeros((nb,nb));iters=np.zeros((nb,nb),int)
+    del auto
+    completed=0;total=nb*(nb-1)//2
     for i in range(nb-1):
         for j in range(i+1,nb):
+            pair_info={'reference':False,'index':completed+1,'total':total,'bin_a':i+1,'bin_b':j+1,'maxiter':maxiter}
             offset=shifts[i,j-1].copy();target=groups[j].copy();target[:,:dim]-=offset
             tmin=groups[i][:,-1].min()-target[:,-1].max()
+            report('extract',**pair_info,localizations=len(groups[i])+len(target),limit=limit)
             pairs=_pairs(groups[i],target,radius,tmin,-tmin,limit)
+            pair_info.update(pairs=len(pairs),bytes=pairs.nbytes)
             start=np.zeros(dim)
             if specs['broadsweep']:
+                report('broad',**pair_info)
                 start,_=_iterate(pairs,start,broad,maxiter)
                 if np.isnan(start[0]):start[:]=0
-            found,it=_iterate(pairs,start,narrow,maxiter);iters[i,j]=it
+            report('iterate',**pair_info,iteration=0)
+            found,it=_iterate(pairs,start,narrow,maxiter,
+                              lambda iteration:report('iterate',**pair_info,iteration=iteration) if callback is not None else None)
+            iters[i,j]=it
             shifts[i,j]=found+offset
             if np.isnan(shifts[i,j,0]):shifts[i,j]=offset
             if specs['calc_error']:
                 error,*_=_error(pairs,found,narrow,radius,len(groups[i])*len(target)/area,
                                 len(groups[i]),len(target),on,precision,zprecision)
                 errors[i,j]=radius if np.isnan(error) else error
+            del pairs
+            completed+=1
+            report('pair_done',**pair_info)
+    report('solve',completed=completed,total=total)
     a=[];values=[];weights=[]
     for i in range(nb-1):
         for j in range(i+1,nb):

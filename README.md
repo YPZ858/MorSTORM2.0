@@ -2,13 +2,15 @@
 
 [简体中文](README.zh.md) · [Installation](docs/INSTALL.md) · [Validation](docs/VALIDATION.md) · [Release review](docs/RELEASE.md)
 
-MorSTORM processes single-molecule localization microscopy data through TIFF localization with ThunderSTORM or Picasso, drift correction, post-fitting, reconstruction, and XY morphology with Fiji/MorphoLibJ. The bilingual desktop workspace supports individual modules, ordered combinations, single files and folders.
+MorSTORM processes single-molecule localization microscopy data through TIFF localization with ThunderSTORM or Picasso, optional pre-drift cleanup, drift correction, optional post-drift refinement, reconstruction, and XY morphology with Fiji/MorphoLibJ. The bilingual desktop workspace supports individual modules, ordered combinations, single files and folders.
 
 Each stage has an **Advanced…** button for the selected algorithm. The panels show units, current values, audit defaults, and fixed settings. Import, save, and restore controls let both variants use the same parameter preset. [Desktop setup and presets](docs/INSTALL.md#start-the-desktop-workspace)
 
 ThunderSTORM now uses native method dropdowns with matching parameter controls. **Skip first frames** beside **Scope** excludes a chosen acquisition prefix before localization and camera-reference estimation. A/B presets retain this setting, and exported localization and drift tables retain original frame numbers. [ThunderSTORM menus and frame selection](docs/THUNDERSTORM_CONTROLS.md)
 
-Use **Crop by percentage…** for raw TIFF inputs, or **Import localizations…** to reconstruct a CSV or HDF5 localization table with ThunderSTORM. The **Post-fitting** stage provides native ThunderSTORM quality and density filtering, duplicate removal, and merging. It also supports Picasso quality filters and native Link. The workspace saves the Fiji path and can save the last run’s parameter preset after completion. [Desktop controls](docs/INSTALL.md#start-the-desktop-workspace)
+Use **Crop by percentage…** for raw TIFF inputs, or **Import localizations…** to reconstruct a CSV or HDF5 localization table with ThunderSTORM. **Pre-drift cleanup** and **Post-drift refinement** have independent ThunderSTORM quality, duplicate, density, and merge controls, or Picasso photon, precision, and native Link controls. Both stages default to off; existing `postfit` presets retain their post-drift position. The workspace saves the Fiji path and can save the last run’s parameter preset after completion. [Desktop controls](docs/INSTALL.md#start-the-desktop-workspace)
+
+Before drift, invalid fitting intensity, width, or uncertainty values stop the file with counts in `fitting-quality.json`; rows are never silently discarded. B MeanShift reduces temporary allocations while retaining its numerical results, and reports pair preparation, iterations, and precision progress. **Per-file timeout (min)** beside the elapsed-time display defaults to `0` (off). A timed-out file retains available results and diagnostics, and folder mode always continues. **Continue after errors**, beside the timeout, defaults to off: ordinary errors stop the batch unless enabled. **Stop** cancels the whole batch. [Limits and input checks](docs/INSTALL.md#start-the-desktop-workspace)
 
 ![English MorSTORM desktop workspace](docs/images/workspace-en.png)
 
@@ -44,7 +46,7 @@ Install Fiji/MorphoLibJ for morphology, add ThunderSTORM to Fiji for its raw loc
 .\.venv\Scripts\python.exe scripts/configure.py --fiji 'C:/path/to/Fiji.app'
 ```
 
-Choose the modules, then select a file or folder. Include localization to start from TIFF. To start from a CSV or HDF5 table, select drift, morphology or both. Each file produces its own results, configuration and manifest. The folder report records failed files and the remaining files continue. For A and for a fresh workstation, follow [Installation](docs/INSTALL.md).
+Choose the modules, then select a file or folder. Include localization to start from TIFF. To start from a CSV or HDF5 table, select the required table-processing stages. Each file produces its own results, configuration and manifest. The folder report records failed and timed-out files, error reasons, and unstarted files. Ordinary errors stop processing by default; enable **Continue after errors** to proceed to the next file. Timeouts always continue independently of this setting. For A and for a fresh workstation, follow [Installation](docs/INSTALL.md).
 
 The presets are starting points from an audited acquisition. Use the actual camera scale, detection settings and frame segmentation for new data. Morphology measures the XY projection. The validation scope and weighted MeanShift finding are documented separately. [Validation](docs/VALIDATION.md)
 

@@ -6,6 +6,7 @@ import sys
 
 import raw_crop
 import table_stages
+import input_quality
 
 def run(package, config_path):
     import numpy as np
@@ -28,17 +29,27 @@ def run(package, config_path):
             if 'crop_applied' in config:
                 raw_crop.restore_localizations(Path(inp['path']), config['crop_applied'])
             result['localization'] = {'backend': config['localization']['backend'], 'output': Path(inp['path']).name}
-        if module in ('postfit', 'reconstruct'):
+        if module in ('pre_drift_postfit', 'postfit', 'reconstruct'):
             inp, result[module] = table_stages.run(pipeline, module, inp, config, output)
-            if module == 'postfit':
+            if module in ('pre_drift_postfit', 'postfit'):
                 locs = None
         if locs is None:
             locs = pipeline.read_localizations(inp['path'], inp)
         if module == 'drift':
+            report_path = output/'fitting-quality.json'
+            try:
+                result['fitting_quality'] = input_quality.check(locs.table)
+            except input_quality.InvalidFits as error:
+                report_path.write_text(json.dumps(error.diagnostics,indent=2)+'\n',encoding='utf-8')
+                raise
+            report_path.write_text(json.dumps(result['fitting_quality'],indent=2)+'\n',encoding='utf-8')
             drift = {**config['drift'], '_run_dir': str(output/'drift-author')}
+            if package=='morstorm_b' and drift.get('method')=='meanshift':
+                drift['_progress'] = lambda payload: print('::morstorm-progress::'+json.dumps(payload),flush=True)
             # Author routines use a timeline starting at their first localized frame.
             # Keep original frame numbers in all public tables and drift.csv.
-            frame_offset = int(locs.table.frame.min())-1 if config.get('raw_skip_frames', 0) else 0
+            reindex = config.get('raw_skip_frames', 0) or 'pre_drift_postfit' in config['modules']
+            frame_offset = int(locs.table.frame.min())-1 if reindex else 0
             drift_table = locs.table.copy()
             drift_table['frame'] -= frame_offset
             curve, result['drift'] = pipeline.estimate(drift_table, drift)

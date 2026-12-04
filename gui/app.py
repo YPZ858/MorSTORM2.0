@@ -23,6 +23,11 @@ ZH = {
     'Table backend':'定位表来源', 'Time bins':'时间箱数', 'Frames per segment':'每段帧数',
     'Render pixel (nm)':'渲染像素（nm）', 'Camera pixel (nm)':'相机像素（nm）',
     'Scope':'处理范围', 'Single file':'单文件', 'Folder':'文件夹', 'Input':'输入',
+    'Pre-drift cleanup':'漂移前清理', 'Post-drift refinement':'漂移后精修',
+    'Cleaning before drift':'正在进行漂移前清理', 'Refining after drift':'正在进行漂移后精修',
+    '{backend} pre-drift cleanup parameters':'{backend} 漂移前清理参数',
+    '{backend} post-drift refinement parameters':'{backend} 漂移后精修参数',
+    'Enable at least one operation in {group} → Advanced…':'请在“{group} → 高级参数…”中启用至少一项操作。',
     'Skip first frames':'跳过开头帧数',
     'Native default':'原版默认值',
     'Skip first {count} frames; keep original frame numbers.':'跳过开头 {count} 帧；保留原始帧号。',
@@ -50,6 +55,13 @@ ZH = {
     'File {index}/{total} · {name}':'文件 {index}/{total} · {name}',
     '{done}/{total} files processed · {time} elapsed':'已处理 {done}/{total} 个文件 · 用时 {time}',
     '{ok} completed · {bad} failed':'{ok} 个完成 · {bad} 个失败',
+    'Per-file timeout (min)':'每文件超时（分钟）', '0 = off':'0 = 关闭',
+    'Continue after errors':'报错后跳过并继续', 'Stopped on error':'遇到错误，已停止',
+    '{ok} completed · {bad} failed · {timeouts} timed out · {pending} unstarted':'{ok} 个完成 · {bad} 个失败 · {timeouts} 个超时 · {pending} 个未开始',
+    'Current file · {time} elapsed':'当前文件 · 用时 {time}',
+    'Timed out; skipped':'已超时，跳过此文件',
+    '{ok} completed · {bad} failed · {timeouts} timed out':'{ok} 个完成 · {bad} 个失败 · {timeouts} 个超时',
+    '{ok} completed · {bad} failed · {timeouts} timed out · {pending} stopped or unstarted':'{ok} 个完成 · {bad} 个失败 · {timeouts} 个超时 · {pending} 个中止或未开始',
     '{n:,} localizations':'{n:,} 个定位点', 'Apply':'应用',
     'Select input file':'选择输入文件', 'Select input folder':'选择输入文件夹', 'Select output parent':'选择结果父目录',
     'Advanced…':'高级参数…', 'Import preset…':'导入预设…', 'Save preset as…':'另存预设…',
@@ -87,9 +99,10 @@ ZH = {
     'Cropped {frames:,} frames to {width} × {height} px · original XY origin ({left}, {top}) px':'已裁剪 {frames:,} 帧至 {width} × {height} 像素 · 原图 XY 起点 ({left}, {top}) 像素',
     '{ok} completed · {bad} failed · {pending} stopped or unstarted':'{ok} 个完成 · {bad} 个失败 · {pending} 个中止或未开始',
 }
-STAGE_TEXT = {'crop':'Preparing TIFF input','localize':'Localization','drift':'Drift correction','postfit':'Post-fitting in progress',
+STAGE_TEXT = {'crop':'Preparing TIFF input','localize':'Localization','pre_drift_postfit':'Cleaning before drift',
+              'drift':'Drift correction','postfit':'Refining after drift',
               'reconstruct':'Reconstruction','morphology':'Morphology'}
-WORKFLOW_LABELS = dict(zip(runner.MODULES,('Fit TIFF movie','Correct drift','Post-fitting',
+WORKFLOW_LABELS = dict(zip(runner.MODULES,('Fit TIFF movie','Pre-drift cleanup','Correct drift','Post-drift refinement',
                                          'ThunderSTORM reconstruction','Measure morphology')))
 BG, WHITE, INK, MUTED, BLUE, ICE, EDGE = '#edf2f6','#ffffff','#17324a','#5d7283','#126b8d','#e8f4fa','#d2dfe9'
 
@@ -119,6 +132,10 @@ class Workspace:
         self.phase,self.detail = tk.StringVar(value=self.t('Ready')),tk.StringVar(value=self.t('Choose modules and a file or folder.'))
         self.result_path = tk.StringVar(value=self.t('A new result folder is created per run.'))
         self.count_text = tk.StringVar()
+        self.file_time_text = tk.StringVar()
+        self.file_timeout = tk.StringVar(value='0')
+        self.continue_errors = tk.BooleanVar(value=False)
+        self.file_started = None
         self.queue = Queue()
         self.running = False
         self.cancel = Event()
@@ -213,13 +230,32 @@ class Workspace:
         body.pack(fill='both',expand=True)
         body.columnconfigure(0,weight=7,uniform='panel'); body.columnconfigure(1,weight=5,uniform='panel')
         body.rowconfigure(0,weight=1)
-        left,right=(ttk.Frame(body,style='Panel.TFrame',padding=13) for _ in range(2))
-        left.grid(row=0,column=0,sticky='nsew',padx=(0,6)); right.grid(row=0,column=1,sticky='nsew',padx=(6,0))
+        left_shell=ttk.Frame(body,style='Panel.TFrame')
+        left_shell.grid(row=0,column=0,sticky='nsew',padx=(0,6))
+        left_shell.columnconfigure(0,weight=1); left_shell.rowconfigure(0,weight=1)
+        self.left_canvas=tk.Canvas(left_shell,background=WHITE,highlightthickness=0,width=1,height=1)
+        self.left_canvas.grid(row=0,column=0,sticky='nsew')
+        left_scroll=ttk.Scrollbar(left_shell,command=self.left_canvas.yview)
+        left_scroll.grid(row=0,column=1,sticky='ns')
+        self.left_canvas.configure(yscrollcommand=left_scroll.set)
+        left=ttk.Frame(self.left_canvas,style='Panel.TFrame',padding=13)
+        self.left_content=left
+        left_window=self.left_canvas.create_window(0,0,window=left,anchor='nw')
+        self.left_canvas.bind('<Configure>',lambda e:self.left_canvas.itemconfigure(left_window,width=e.width))
+        left.bind('<Configure>',lambda _e:self.left_canvas.configure(scrollregion=self.left_canvas.bbox('all')))
+        def scroll_workflow(event):
+            if str(event.widget).startswith(str(left)+'.') and event.widget.winfo_class() not in ('TCombobox','Text','Treeview'):
+                self.left_canvas.yview_scroll(-1 if event.delta>0 else 1,'units')
+                return 'break'
+        self.root.bind('<MouseWheel>',scroll_workflow,add='+')
+        right=ttk.Frame(body,style='Panel.TFrame',padding=13)
+        right.grid(row=0,column=1,sticky='nsew',padx=(6,0))
         left.columnconfigure(1,weight=1); right.columnconfigure(0,weight=1); right.rowconfigure(6,weight=1)
 
         self.label(left,'Workflow and input',style='Heading.TLabel').grid(row=0,column=0,columnspan=3,sticky='w')
         self.label(left,'Modules run in the order shown.',style='Hint.TLabel').grid(row=1,column=0,columnspan=3,sticky='w',pady=(3,5))
-        for row,stage in enumerate(runner.MODULES,2):
+        stage_rows={stage:row for row,stage in enumerate(runner.MODULES,2)}
+        for stage,row in stage_rows.items():
             b=ttk.Checkbutton(left,text=self.t(WORKFLOW_LABELS[stage]),variable=self.modules[stage],command=self.sync)
             b.grid(row=row,column=0,sticky='w',pady=4); self.controls.append(b)
         loc=ttk.Frame(left); loc.grid(row=2,column=1,columnspan=3,sticky='ew',padx=(7,0))
@@ -227,7 +263,9 @@ class Workspace:
         self.loc_combo.pack(side='left',padx=(0,6))
         self.camera_button=self.button(loc,'Advanced…',lambda:self.edit_parameters(self.profile.backend))
         self.camera_button.pack(side='left')
-        drift=ttk.Frame(left); drift.grid(row=3,column=1,columnspan=3,sticky='ew',padx=(7,0))
+        self.prefit_button=self.button(left,'Advanced…',lambda:self.edit_parameters(f'{self.profile.backend} pre-drift'))
+        self.prefit_button.grid(row=stage_rows['pre_drift_postfit'],column=1,sticky='w',padx=(7,0))
+        drift=ttk.Frame(left); drift.grid(row=stage_rows['drift'],column=1,columnspan=3,sticky='ew',padx=(7,0))
         self.method_combo=self.combo(drift,self.method,tuple(runner.METHODS),self.sync,width=13)
         self.label(drift,'Drift method',style='Hint.TLabel').grid(row=0,column=0,sticky='w')
         self.method_combo.grid(row=1,column=0,sticky='w',padx=(0,6))
@@ -237,18 +275,19 @@ class Workspace:
         self.drift_button=self.button(drift,'Advanced…',lambda:self.edit_parameters(self.profile.method),width=10)
         self.drift_button.grid(row=1,column=2,sticky='w',padx=(4,0))
         self.postfit_button=self.button(left,'Advanced…',lambda:self.edit_parameters(f'{self.profile.backend} postfit'))
-        self.postfit_button.grid(row=4,column=1,sticky='w',padx=(7,0))
+        self.postfit_button.grid(row=stage_rows['postfit'],column=1,sticky='w',padx=(7,0))
         self.reconstruct_button=self.button(left,'Advanced…',lambda:self.edit_parameters('reconstruction'))
-        self.reconstruct_button.grid(row=5,column=1,sticky='w',padx=(7,0))
-        morph=ttk.Frame(left); morph.grid(row=6,column=1,columnspan=3,sticky='w',padx=(7,0))
+        self.reconstruct_button.grid(row=stage_rows['reconstruct'],column=1,sticky='w',padx=(7,0))
+        morph=ttk.Frame(left); morph.grid(row=stage_rows['morphology'],column=1,columnspan=3,sticky='w',padx=(7,0))
         self.label(morph,'Render pixel (nm)').pack(side='left',padx=(0,6))
         self.render_entry=self.entry(morph,self.render_pixel,6); self.render_entry.pack(side='left')
         self.morph_button=self.button(morph,'指标与参数…' if self.lang=='zh' else 'Metrics & parameters…',lambda:self.edit_parameters('morphology'),width=19)
         self.morph_button.pack(side='left',padx=(6,0))
-        ttk.Separator(left).grid(row=7,column=0,columnspan=4,sticky='ew',pady=6)
-        self.label(left,'Scope').grid(row=8,column=0,sticky='w',pady=3)
+        footer=2+len(runner.MODULES)
+        ttk.Separator(left).grid(row=footer,column=0,columnspan=4,sticky='ew',pady=6)
+        self.label(left,'Scope').grid(row=footer+1,column=0,sticky='w',pady=3)
         scope_row=ttk.Frame(left)
-        scope_row.grid(row=8,column=1,columnspan=3,sticky='ew',pady=3)
+        scope_row.grid(row=footer+1,column=1,columnspan=3,sticky='ew',pady=3)
         self.combo(scope_row,self.scope,(self.t('Single file'),self.t('Folder')),self.sync,width=11).pack(side='left')
         self.label(scope_row,'Skip first frames').pack(side='left',padx=(10,5))
         self.skip_entry=self.entry(scope_row,self.skip_frames,6)
@@ -263,21 +302,21 @@ class Workspace:
             self.sync()
         self.skip_entry.bind('<FocusOut>',update_skip)
         self.skip_entry.bind('<Return>',update_skip)
-        self.input_entry=self.path_row(left,9,'Input',self.source,self.choose_input)
+        self.input_entry=self.path_row(left,footer+2,'Input',self.source,self.choose_input)
         self.crop_button=self.button(left,'Crop by percentage…',self.edit_crop)
-        self.crop_button.grid(row=9,column=3,padx=(5,0),pady=3)
-        self.out_entry=self.path_row(left,10,'Output parent',self.output,self.choose_output)
-        settings=ttk.Frame(left); settings.grid(row=11,column=0,columnspan=3,sticky='ew',pady=(6,4))
+        self.crop_button.grid(row=footer+2,column=3,padx=(5,0),pady=3)
+        self.out_entry=self.path_row(left,footer+3,'Output parent',self.output,self.choose_output)
+        settings=ttk.Frame(left); settings.grid(row=footer+4,column=0,columnspan=3,sticky='ew',pady=(6,4))
         self.label(settings,'Camera pixel (nm)').pack(side='left',padx=(0,5))
         self.entry(settings,self.pixel,7).pack(side='left',padx=(0,11))
         ttk.Label(settings,textvariable=self.period_label).pack(side='left',padx=(0,5))
         self.period_entry=self.entry(settings,self.period,7); self.period_entry.pack(side='left')
-        presets=ttk.Frame(left); presets.grid(row=12,column=0,columnspan=3,sticky='ew',pady=(2,6))
+        presets=ttk.Frame(left); presets.grid(row=footer+5,column=0,columnspan=3,sticky='ew',pady=(2,6))
         self.button(presets,'Import preset…',self.import_preset).pack(side='left',padx=(0,5))
         self.save_button=self.button(presets,'Save preset as…',self.save_preset)
         self.save_button.pack(side='left',padx=(0,5))
         self.button(presets,'Restore audit values',self.restore_audit).pack(side='left')
-        quick=ttk.Frame(left); quick.grid(row=13,column=0,columnspan=4,sticky='ew',pady=(0,5))
+        quick=ttk.Frame(left); quick.grid(row=footer+6,column=0,columnspan=4,sticky='ew',pady=(0,5))
         self.button(quick,'Import localizations…',self.import_localizations).pack(side='left',padx=(0,6))
         self.last_button=self.button(quick,'Load last parameters',lambda:self.import_preset(self.last_preset))
         self.last_button.pack(side='left')
@@ -285,17 +324,28 @@ class Workspace:
             quick,'预估 offset / photons2adu…' if self.lang=='zh' else 'Estimate offset / photons2adu…',self.edit_camera_reference)
         self.camera_reference_button.pack(side='left',padx=(6,0))
         hint=ttk.Label(left,textvariable=self.hint,style='Hint.TLabel',wraplength=470,justify='left')
-        hint.grid(row=14,column=0,columnspan=4,sticky='ew',pady=(2,6))
+        hint.grid(row=footer+7,column=0,columnspan=4,sticky='ew',pady=(2,6))
         preview=ttk.Label(left,textvariable=self.preview,style='Preview.TLabel',wraplength=470,justify='left')
-        preview.grid(row=15,column=0,columnspan=4,sticky='ew',pady=(0,7))
-        left.bind('<Configure>',lambda e:self.resize_labels(e.width,(hint,preview)))
+        preview.grid(row=footer+8,column=0,columnspan=4,sticky='ew',pady=(0,7))
+        left.bind('<Configure>',lambda e:self.resize_labels(e.width,(hint,preview)),add='+')
         self.label(right,'Run and results',style='Heading.TLabel').grid(row=0,column=0,sticky='w',pady=(0,8))
         ttk.Label(right,textvariable=self.phase,style='Status.TLabel').grid(row=1,column=0,sticky='ew')
         detail=ttk.Label(right,textvariable=self.detail,style='Hint.TLabel',wraplength=440,justify='left')
         detail.grid(row=2,column=0,sticky='ew',pady=(6,4))
         self.progress=ttk.Progressbar(right,mode='determinate',maximum=1,value=0)
         self.progress.grid(row=3,column=0,sticky='ew')
-        ttk.Label(right,textvariable=self.count_text,style='Hint.TLabel').grid(row=4,column=0,sticky='w',pady=(4,6))
+        timing=ttk.Frame(right); timing.grid(row=4,column=0,sticky='ew',pady=(4,6))
+        ttk.Label(timing,textvariable=self.count_text,style='Hint.TLabel').grid(row=0,column=0,columnspan=3,sticky='w')
+        ttk.Label(timing,textvariable=self.file_time_text,style='Hint.TLabel').grid(row=1,column=0,columnspan=3,sticky='w')
+        self.label(timing,'Per-file timeout (min)',style='Hint.TLabel').grid(row=2,column=0,sticky='w',padx=(0,7))
+        self.timeout_entry=self.entry(timing,self.file_timeout,7)
+        self.timeout_entry.grid(row=2,column=1,sticky='w')
+        self.timeout_entry.bind('<FocusOut>',self.commit_timeout)
+        self.timeout_entry.bind('<Return>',self.commit_timeout)
+        self.label(timing,'0 = off',style='Hint.TLabel').grid(row=2,column=2,sticky='w',padx=(7,0))
+        self.continue_errors_check=ttk.Checkbutton(timing,text=self.t('Continue after errors'),variable=self.continue_errors)
+        self.continue_errors_check.grid(row=3,column=0,columnspan=3,sticky='w',pady=(3,0))
+        self.controls.append(self.continue_errors_check)
         self.label(right,'Execution log').grid(row=5,column=0,sticky='w',pady=(1,4))
         frame=ttk.Frame(right); frame.grid(row=6,column=0,sticky='nsew'); frame.columnconfigure(0,weight=1); frame.rowconfigure(0,weight=1)
         self.log=tk.Text(frame,width=32,height=12,bg='#f7fafc',fg=INK,font=('Consolas',9),bd=0,padx=7,pady=7,wrap='word',state='disabled')
@@ -333,14 +383,20 @@ class Workspace:
     def folder_mode(self):
         return self.scope.get()==self.t('Folder')
 
+    def commit_timeout(self,_event=None):
+        if not self.running:
+            self.file_timeout.set(self.file_timeout.get().strip() or '0')
+            self.sync()
+
     def sync(self,reset=False):
         chosen=self.selected()
         raw='localize' in chosen
         drift='drift' in chosen
         morph='morphology' in chosen
         postfit='postfit' in chosen
+        prefit='pre_drift_postfit' in chosen
         reconstruct='reconstruct' in chosen
-        before=self.profile
+        before=self.profile or getattr(self,'last_valid_profile',None)
         backend=self.backend.get() if raw else self.preset.get()
         if raw:
             self.preset.set(backend)
@@ -348,7 +404,9 @@ class Workspace:
             self.profile=runner.load_profile('raw' if raw else 'cached',backend,runner.METHODS[self.method.get()])
             self.audit_profile=runner.Profile(self.profile.mode,self.profile.backend,self.profile.method,
                                               deepcopy(self.profile.config))
-            panels=(self.profile.method,'morphology',f'{backend} postfit','reconstruction')
+            self.profile.config['file_timeout_minutes']=runner.file_timeout_minutes({'file_timeout_minutes':self.file_timeout.get()})
+            self.profile.config['continue_on_error']=self.continue_errors.get()
+            panels=(self.profile.method,'morphology',f'{backend} pre-drift',f'{backend} postfit','reconstruction')
             if raw:
                 panels=(backend,*panels)
                 skipped=raw_crop.validate_skip(self.skip_frames.get())
@@ -364,15 +422,17 @@ class Workspace:
                 from camera_reference import matches_settings
                 if matches_settings(parameters.values(self.profile.config,backend),self.camera_reference):
                     self.profile.config['camera_reference']=deepcopy(self.camera_reference)
+            self.last_valid_profile=self.profile
         except (OSError,ValueError) as error:
             self.profile=None
             self.detail.set(str(error))
-        changed_kind=before is None or self.profile is None or before.mode!=self.profile.mode
-        if changed_kind or self.folder_mode()!=getattr(self,'was_folder',False):
+        changed_kind=self.profile is not None and (before is None or before.mode!=self.profile.mode)
+        if self.profile is not None and (changed_kind or self.folder_mode()!=getattr(self,'was_folder',False)):
             path=str(self.profile.source) if raw and not self.folder_mode() and self.profile and self.profile.source else ''
             self.source.set(path)
             self.input_entry.xview_moveto(1)
-        self.was_folder=self.folder_mode()
+        if self.profile is not None:
+            self.was_folder=self.folder_mode()
         if self.profile and (reset or changed_kind or before.backend!=self.profile.backend or before.method!=self.profile.method):
             self.period.set(str(self.profile.period))
         if reset and self.profile:
@@ -386,9 +446,9 @@ class Workspace:
                           (self.crop_button,raw and ready),
                           (self.skip_entry,raw and ready),
                           (self.camera_reference_button,raw and ready and backend=='ThunderSTORM'),
-                          (self.method_combo,drift),(self.preset_combo,(drift or postfit) and not raw),(self.period_entry,drift),
+                          (self.method_combo,drift),(self.preset_combo,(drift or prefit or postfit) and not raw),(self.period_entry,drift),
                           (self.drift_button,drift and ready),(self.morph_button,morph and ready),
-                          (self.postfit_button,postfit and ready),(self.reconstruct_button,reconstruct and ready),
+                          (self.prefit_button,prefit and ready),(self.postfit_button,postfit and ready),(self.reconstruct_button,reconstruct and ready),
                           (self.last_button,self.last_preset.is_file()),
                           (self.render_entry,morph),(self.start_button,bool(chosen) and ready),(self.save_button,bool(chosen) and ready)):
             widget.state(['!disabled'] if on else ['disabled'])
@@ -404,7 +464,7 @@ class Workspace:
             elif self.profile.method in ('npcloud','rrnpcloud'):
                 p=self.profile.config['drift']['parameters']['npcloud']
                 lines.append(self.t('Search radii {a:g} / {b:g} px · resampling {fold}',a=p['MaxSearchRadius_Pix1'],b=p['MaxSearchRadius_Pix2'],fold=p['ReSampleFold']))
-        if morph and not drift and not postfit:
+        if morph and not drift and not prefit and not postfit:
             lines.append(self.t('Morphology will use the uncorrected localization output.' if raw else 'Morphology will use the input coordinates as supplied.'))
         self.preview.set('\n'.join(lines))
 
@@ -541,8 +601,10 @@ class Workspace:
         language=1 if self.lang=='zh' else 0
         title=next((label for label,method in runner.METHODS.items() if method==name),name)
         dialog=tk.Toplevel(self.root)
-        if name.endswith(' postfit'):
-            title=self.t('{backend} post-fitting parameters',backend=name.removesuffix(' postfit'))
+        if name.endswith(' pre-drift'):
+            title=self.t('{backend} pre-drift cleanup parameters',backend=name.removesuffix(' pre-drift'))
+        elif name.endswith(' postfit'):
+            title=self.t('{backend} post-drift refinement parameters',backend=name.removesuffix(' postfit'))
         elif name=='reconstruction':
             title=self.t('ThunderSTORM reconstruction')
         else:
@@ -710,6 +772,8 @@ class Workspace:
         self.parameter_edits.clear()
         self.crop_region = None
         self.skip_frames.set('0')
+        self.file_timeout.set('0')
+        self.continue_errors.set(False)
         self.camera_reference = None
         self.sync(reset=True)
         self.detail.set(self.t('Audit parameters restored.'))
@@ -725,7 +789,7 @@ class Workspace:
             messagebox.showerror(self.t('Preset import failed'),str(error),parent=self.root)
             return
         panels=(profile.backend,profile.method,'morphology') if profile.mode=='raw' else (profile.method,'morphology')
-        panels=(*panels, f'{profile.backend} postfit', 'reconstruction')
+        panels=(*panels,f'{profile.backend} pre-drift',f'{profile.backend} postfit','reconstruction')
         for name in panels:
             self.parameter_edits[parameters.section_key(name,profile.backend)]=parameters.values(profile.config,name)
         for module,variable in self.modules.items():
@@ -735,6 +799,8 @@ class Workspace:
         self.method.set(next(label for label,method in runner.METHODS.items() if method==profile.method))
         self.crop_region = profile.config.get('raw_crop')
         self.skip_frames.set(str(profile.config.get('raw_skip_frames',0)))
+        self.file_timeout.set(parameters.display(profile.config.get('file_timeout_minutes',0)))
+        self.continue_errors.set(profile.config.get('continue_on_error',False))
         self.camera_reference = profile.config.get('camera_reference')
         self.sync(reset=True)
         self.pixel.set(parameters.display(profile.config['input']['pixel_size_nm']))
@@ -767,14 +833,17 @@ class Workspace:
             return
         if not self.persist_fiji(report=True) or self.profile is None:
             return
-        if 'postfit' in self.selected():
-            settings = self.profile.config['postfit']
+        for cleanup,panel in (('pre_drift_postfit','pre-drift'),('postfit','postfit')):
+            if cleanup not in self.selected():
+                continue
+            settings = self.profile.config[cleanup]
             enabled = ('formula', 'duplicates', 'density', 'merge') if self.profile.backend=='ThunderSTORM' else ('link',)
             filters = ('min_photons', 'max_precision_nm') if self.profile.backend=='Picasso' else ()
             if not any(settings[key] for key in enabled) and not any(settings[key] is not None for key in filters):
                 self.phase.set(self.t('Check settings'))
-                self.detail.set(self.t('Enable at least one operation in Post-fitting → Advanced…'))
-                self.edit_parameters(f'{self.profile.backend} postfit')
+                group=self.t('Pre-drift cleanup' if cleanup=='pre_drift_postfit' else 'Post-drift refinement')
+                self.detail.set(self.t('Enable at least one operation in {group} → Advanced…',group=group))
+                self.edit_parameters(f'{self.profile.backend} {panel}')
                 return
         try:
             engine='B Python' if self.version.get()=='B' else f'A {self.a_entry.get()}'
@@ -783,7 +852,9 @@ class Workspace:
             self.job_preset=parameters.portable_preset(self.job.config,self.job.modules)
         except (OSError,ValueError) as error:
             self.phase.set(self.t('Check settings')); self.detail.set(str(error)); return
-        self.running=True; self.current=None; self.done=self.total=0; self.started=monotonic()
+        self.running=True; self.current=None; self.done=self.total=0; self.started=monotonic(); self.file_started=None
+        self.file_time_text.set('')
+        self.update_elapsed()
         self.cancel.clear()
         self.stop_button.state(['!disabled'])
         self.offsets.clear(); self.phase.set(self.t('Preparing inputs')); self.detail.set(engine)
@@ -805,8 +876,9 @@ class Workspace:
         if self.current is None:
             return
         files=[self.current/n for n in ('localization.log','localized.thunderstorm.log','morpholibj.log',
-                                       'postfit-settings.log','reconstruction-settings.log',
-                                       'postfit-worker.log','reconstruct-worker.log','crop-coordinates.log')]
+                                       'pre-drift-settings.log','postfit-settings.log','reconstruction-settings.log',
+                                       'pre-drift-processing.log','postfit-processing.log',
+                                       'pre-drift-worker.log','postfit-worker.log','reconstruct-worker.log','crop-coordinates.log')]
         files.extend((self.current/'drift-author').glob('*/matlab.log'))
         for path in files:
             try:
@@ -820,8 +892,10 @@ class Workspace:
     def handle(self,event,value):
         if event=='batch_start':
             self.total=value; self.progress.configure(maximum=value); self.open_job.state(['!disabled'])
+            self.update_elapsed()
         elif event=='file':
             index,total,name,self.current=value
+            self.file_started=monotonic()
             self.phase.set(self.t('Checking file')); self.detail.set(self.t('File {index}/{total} · {name}',index=index,total=total,name=name))
             self.append(f'\n[{index}/{total}] {name}\n'); self.open_file.state(['!disabled'])
         elif event=='inspection':
@@ -841,18 +915,31 @@ class Workspace:
                                frames=value['frames'], width=width, height=height, left=left, top=top)+'\n')
         elif event=='stage' and not self.cancel.is_set():
             self.phase.set(self.t(STAGE_TEXT[value]))
+        elif event=='progress' and not self.cancel.is_set():
+            from drift_progress import describe
+            self.detail.set(describe(value,self.lang))
         elif event=='log':
             self.append(value)
         elif event=='file_done':
             self.tail(); self.done+=1; self.progress.configure(value=self.done)
+            self.update_elapsed()
+            elapsed=value.get('elapsed_seconds')
+            if elapsed is None and self.file_started is not None:
+                elapsed=monotonic()-self.file_started
+            if elapsed is not None:
+                self.file_time_text.set(self.t('Current file · {time} elapsed',time=self.elapsed(elapsed)))
+            self.file_started=None
             if value['status']=='cancelled':
                 self.append(self.t('Cancelled')+'\n')
+            elif value['status']=='timed_out':
+                self.append(f'{self.t("Timed out; skipped")} · {value.get("error", "")}\n')
             elif value['status']=='failed':
                 self.append(f'{self.t("Failed")} · {value["error"]}\n')
             else:
                 self.append(self.t('{n:,} localizations',n=value['localizations'])+'\n')
         elif event in ('complete','error'):
             self.running=False
+            self.update_elapsed()
             self.stop_button.state(['disabled'])
             for widget in self.controls:
                 widget.state(['!disabled'])
@@ -861,12 +948,17 @@ class Workspace:
                 self.phase.set(self.t('Failed')); self.detail.set(str(value)[:240]); self.append(str(value)+'\n')
             elif value['status']=='cancelled':
                 self.phase.set(self.t('Cancelled'))
-                self.detail.set(self.t('{ok} completed · {bad} failed · {pending} stopped or unstarted',
-                                       ok=value['completed'],bad=value['failed'],pending=value['cancelled']+value['unstarted']))
+                self.detail.set(self.t('{ok} completed · {bad} failed · {timeouts} timed out · {pending} stopped or unstarted',
+                                       ok=value['completed'],bad=value['failed'],timeouts=value.get('timed_out',0),pending=value['cancelled']+value['unstarted']))
             else:
-                status = 'Complete' if not value['failed'] else 'Completed with failures' if value['completed'] else 'Failed'
+                status = ('Stopped on error' if value['status']=='stopped_on_error' else
+                          'Complete' if not (value['failed'] or value.get('timed_out',0)) else 'Completed with failures')
                 self.phase.set(self.t(status))
-                self.detail.set(self.t('{ok} completed · {bad} failed',ok=value['completed'],bad=value['failed']))
+                if value.get('unstarted',0):
+                    self.detail.set(self.t('{ok} completed · {bad} failed · {timeouts} timed out · {pending} unstarted',
+                                           ok=value['completed'],bad=value['failed'],timeouts=value.get('timed_out',0),pending=value['unstarted']))
+                else:
+                    self.detail.set(self.t('{ok} completed · {bad} failed · {timeouts} timed out',ok=value['completed'],bad=value['failed'],timeouts=value.get('timed_out',0)))
                 if value['completed'] and not self.exit_pending and messagebox.askyesno(self.t('Save last parameters?'),
                         self.t('Save this run’s settings as the last-used preset?'),parent=self.root):
                     try:
@@ -879,6 +971,15 @@ class Workspace:
             if self.exit_pending:
                 self.root.after_idle(self.close)
 
+    @staticmethod
+    def elapsed(seconds):
+        seconds=max(0,int(seconds))
+        return f'{seconds//60}:{seconds%60:02d}'
+
+    def update_elapsed(self):
+        if self.started:
+            self.count_text.set(self.t('{done}/{total} files processed · {time} elapsed',done=self.done,total=self.total,time=self.elapsed(monotonic()-self.started)))
+
     def poll(self):
         try:
             for _ in range(100):
@@ -886,8 +987,9 @@ class Workspace:
         except Empty:
             pass
         if self.running:
-            seconds=int(monotonic()-self.started)
-            self.count_text.set(self.t('{done}/{total} files processed · {time} elapsed',done=self.done,total=self.total,time=f'{seconds//60}:{seconds%60:02d}'))
+            self.update_elapsed()
+            if self.file_started is not None:
+                self.file_time_text.set(self.t('Current file · {time} elapsed',time=self.elapsed(monotonic()-self.file_started)))
             self.tail()
         self.poll_token=self.root.after(350,self.poll)
 

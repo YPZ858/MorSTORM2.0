@@ -177,11 +177,16 @@ STAGE_DEFAULTS = {
     'Picasso postfit': {'min_photons': None, 'max_precision_nm': None, 'link': False, 'link_nm': 20, 'dark_frames': 1},
     'reconstruction': {'pixel_size_nm': 10, 'renderer': 'Histograms', 'averages': 2},
 }
+STAGE_DEFAULTS['ThunderSTORM pre-drift'] = deepcopy(STAGE_DEFAULTS['ThunderSTORM postfit'])
+STAGE_DEFAULTS['Picasso pre-drift'] = deepcopy(STAGE_DEFAULTS['Picasso postfit'])
+STAGE_SECTIONS = {'reconstruction':'reconstruction', 'ThunderSTORM postfit':'postfit', 'Picasso postfit':'postfit',
+                  'ThunderSTORM pre-drift':'pre_drift_postfit', 'Picasso pre-drift':'pre_drift_postfit'}
 FIELDS = {'Picasso': (PIXEL, *PICASSO_CAMERA, *PICASSO_FIT),
           'ThunderSTORM': (PIXEL, *TS_CAMERA, *TS_ANALYSIS, *TS_EXTRAS),
           'meanshift': MEANSHIFT, 'npcloud': NPCLOUD, 'rrnpcloud': NPCLOUD,
           'aim': (SEGMENT,), 'morphology': MORPHOLOGY, 'ThunderSTORM postfit': TS_POSTFIT,
           'Picasso postfit': PICASSO_POSTFIT, 'reconstruction': RECONSTRUCTION}
+FIELDS.update({'ThunderSTORM pre-drift':TS_POSTFIT,'Picasso pre-drift':PICASSO_POSTFIT})
 
 FIXED = {
     'Picasso': ('Fixed: upstream 2D MLE and Qe = 1 (metadata only).', '固定：原版 2D MLE，Qe = 1（仅元数据）。'),
@@ -203,6 +208,11 @@ FIXED = {
     'reconstruction': ('Native ThunderSTORM 2D rendering. ASH shifts apply to Averaged shifted histograms.',
                        '调用原版 ThunderSTORM 进行二维重建。平移次数仅用于平均平移直方图。'),
 }
+FIXED.update({
+    'ThunderSTORM pre-drift':('Native ThunderSTORM cleanup before drift. Configure quality, duplicates, density and merge independently of the post-drift group.',
+                             '漂移前调用原版 ThunderSTORM 清理定位。质量过滤、去重、密度过滤和合并参数与漂移后组独立。'),
+    'Picasso pre-drift':('Photon and precision filters and native Picasso Link before drift. Settings are independent of the post-drift group.',
+                         '漂移前使用光子数、定位精度过滤及原版 Picasso Link。参数与漂移后组独立。')})
 
 MACRO_TOKEN = re.compile(r'([\w.-]+)(?:=(?:\[([^\[\]\r\n]*)\]|([^\s\[\]]+)))?(?=\s|$)')
 
@@ -299,7 +309,7 @@ def fields_from_macros(localization):
 
 def values(config, panel):
     if panel in STAGE_DEFAULTS:
-        key = 'reconstruction' if panel == 'reconstruction' else 'postfit'
+        key = STAGE_SECTIONS[panel]
         return {**STAGE_DEFAULTS[panel], **config.get(key, {})}
     if panel == 'Picasso':
         loc = config['localization']
@@ -341,9 +351,9 @@ def set_values(config, panel, incoming):
     else:
         parsed = {field.key: parse_field(field, incoming.get(field.key)) for field in FIELDS[panel]}
     if panel in STAGE_DEFAULTS:
-        if panel == 'ThunderSTORM postfit' and any(c in (parsed['formula'] or '') for c in '[]'):
+        if panel.startswith('ThunderSTORM ') and any(c in (parsed['formula'] or '') for c in '[]'):
             raise ValueError('A ThunderSTORM filter expression cannot contain square brackets.')
-        key = 'reconstruction' if panel == 'reconstruction' else 'postfit'
+        key = STAGE_SECTIONS[panel]
         config[key] = parsed
     elif panel in runner.BACKENDS:
         config['input']['pixel_size_nm'] = parsed.pop('camera_pixel')
@@ -423,7 +433,7 @@ def import_preset(path, backend_hint):
             raise ValueError('The preset stages do not match its input type.')
         incoming = deepcopy(profile.config)
         incoming['input'].update(inp)
-        for key in ('localization', 'render', 'morphology', 'postfit', 'reconstruction'):
+        for key in ('localization','render','morphology','pre_drift_postfit','postfit','reconstruction'):
             if key in config:
                 incoming.setdefault(key, {}).update(config[key])
         source_drift = config['drift']
@@ -451,6 +461,8 @@ def import_preset(path, backend_hint):
 
         panels = (backend, method, 'morphology') if mode == 'raw' else (method, 'morphology')
         resolved = deepcopy(profile.config)
+        resolved['file_timeout_minutes'] = runner.file_timeout_minutes(config)
+        resolved['continue_on_error'] = runner.continue_on_error(config)
         resolved['input']['pixel_size_nm'] = runner.number(incoming['input']['pixel_size_nm'], 'Camera pixel size')
         if mode == 'raw':
             skipped = raw_crop.validate_skip(config.get('raw_skip_frames', 0))
@@ -465,7 +477,7 @@ def import_preset(path, backend_hint):
             from camera_reference import matches_settings
             if matches_settings(values(resolved,backend),config['camera_reference']):
                 resolved['camera_reference']=deepcopy(config['camera_reference'])
-        for key, panel in (('postfit', f'{backend} postfit'), ('reconstruction', 'reconstruction')):
+        for key, panel in (('pre_drift_postfit',f'{backend} pre-drift'),('postfit',f'{backend} postfit'),('reconstruction','reconstruction')):
             if key in config:
                 set_values(resolved, panel, values(incoming, panel))
     except (KeyError, TypeError, AttributeError) as error:

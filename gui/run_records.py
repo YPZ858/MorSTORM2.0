@@ -13,6 +13,8 @@ def save_parameters(folder, config):
     panels = []
     if 'localize' in modules:
         panels.append(snapshot['parameter_preset'])
+    if 'pre_drift_postfit' in modules:
+        panels.append(f'{snapshot["parameter_preset"]} pre-drift')
     if 'drift' in modules:
         panels.append(snapshot['drift']['method'])
     if 'postfit' in modules:
@@ -49,6 +51,8 @@ def save_parameters(folder, config):
                        ('Output / 输出', config['output_dir']),
                        ('Fiji', config['morphology'].get('fiji_dir')),
                        ('Skip first frames / 跳过开头帧数', config.get('raw_skip_frames', 0)),
+                       ('Per-file timeout (min; 0 = off) / 每文件超时（分钟；0 = 关闭）', config.get('file_timeout_minutes', 0)),
+                       ('Continue after errors / 报错后跳过并继续', config.get('continue_on_error', False)),
                        ('Crop percent / 裁剪比例', config.get('raw_crop')),
                        ('Applied input preparation / 实际输入预处理', config.get('crop_applied'))):
         lines.append(f'| {key} | {cell(value)} |')

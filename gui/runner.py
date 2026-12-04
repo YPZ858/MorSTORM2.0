@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 from threading import Event, Thread
+from time import monotonic
 from uuid import uuid4
 
 from process_tree import worker_process
@@ -146,7 +147,7 @@ def parse_camera(profile, values):
     return result
 
 
-MODULES = ('localize', 'drift', 'postfit', 'reconstruct', 'morphology')
+MODULES = ('localize', 'pre_drift_postfit', 'drift', 'postfit', 'reconstruct', 'morphology')
 DEFAULT_MODULES = ('localize', 'drift', 'morphology')
 RAW_EXT = {'.tif','.tiff'}
 TABLE_EXT = {'.csv','.hdf5','.h5'}
@@ -168,6 +169,54 @@ class JobCancelled(Exception):
     pass
 
 
+def file_timeout_minutes(config):
+    """Return a finite, nonnegative per-file limit; zero disables the limit."""
+    value = config.get('file_timeout_minutes', 0)
+    if isinstance(value, bool):
+        raise ValueError('Per-file timeout must be a number at least 0 minutes.')
+    minutes = number(value, 'Per-file timeout (minutes)', inclusive=True)
+    if not math.isfinite(minutes * 60):
+        raise ValueError('Per-file timeout is too large.')
+    return minutes
+
+
+def continue_on_error(config):
+    """Ordinary failures stop a batch unless continuation is explicitly enabled."""
+    value = config.get('continue_on_error', False)
+    if not isinstance(value, bool):
+        raise ValueError('Continue on error must be true or false.')
+    return value
+
+
+class FileDeadline:
+    """Combine global cancellation with one file's cooperative time limit."""
+
+    def __init__(self, cancel, minutes):
+        self.cancel = cancel
+        self.started = monotonic()
+        self.limit_seconds = minutes * 60
+        self.deadline = self.started + self.limit_seconds if minutes else None
+
+    @property
+    def elapsed_seconds(self):
+        return max(0, monotonic() - self.started)
+
+    @property
+    def timed_out(self):
+        return self.deadline is not None and monotonic() >= self.deadline
+
+    def is_set(self):
+        return self.cancel.is_set() or self.timed_out
+
+    def wait(self, timeout=None):
+        if self.is_set():
+            return True
+        if self.deadline is not None:
+            remaining = max(0, self.deadline - monotonic())
+            timeout = remaining if timeout is None else min(timeout, remaining)
+        return self.cancel.wait(timeout) or self.is_set()
+
+
 def make_job(profile, engine, source, folder_mode, modules, output_base, pixel, period, camera, render_pixel):
     modules = tuple(stage for stage in MODULES if stage in modules)
     if not modules or engine not in ENGINES or not source.strip() or not output_base.strip():
@@ -184,6 +233,8 @@ def make_job(profile, engine, source, folder_mode, modules, output_base, pixel, 
 
 def configured_profile(profile, modules, pixel, period, camera, render_pixel):
     cfg = deepcopy(profile.config)
+    cfg['file_timeout_minutes'] = file_timeout_minutes(cfg)
+    cfg['continue_on_error'] = continue_on_error(cfg)
     pixel = number(pixel,'Camera pixel size')
     cfg['input']['pixel_size_nm'] = pixel
     cfg['drift']['pixel_size_nm'] = pixel
@@ -234,7 +285,7 @@ def configured_profile(profile, modules, pixel, period, camera, render_pixel):
 
 def inputs(job):
     valid_ext = RAW_EXT if 'localize' in job.modules else TABLE_EXT
-    if 'postfit' in job.modules and 'localize' not in job.modules:
+    if {'pre_drift_postfit', 'postfit'}.intersection(job.modules) and 'localize' not in job.modules:
         valid_ext = TABLE_EXT - {'.csv'} if job.config['parameter_preset']=='Picasso' else {'.csv'}
     if job.folder_mode:
         if not job.source.is_dir():
@@ -251,6 +302,7 @@ def inputs(job):
 
 def file_config(job, source, folder):
     config = deepcopy(job.config)
+    config['continue_on_error'] = continue_on_error(config)
     pixel = config['input']['pixel_size_nm']
     if 'localize' in job.modules:
         inp = {'kind':'movie','path':str(source),'pixel_size_nm':pixel}
@@ -304,13 +356,14 @@ def check_dependencies(job):
 
     if 'morphology' in job.modules:
         fiji_check(cfg['morphology'],True)
-    if 'reconstruct' in job.modules or ('postfit' in job.modules and cfg['parameter_preset']=='ThunderSTORM'):
+    cleanup = {'pre_drift_postfit','postfit'}.intersection(job.modules)
+    if 'reconstruct' in job.modules or (cleanup and cfg['parameter_preset']=='ThunderSTORM'):
         fiji_check(cfg['morphology'], False)
-    if 'postfit' in job.modules and cfg['parameter_preset']=='Picasso' and job.engine!='A MATLAB':
+    if cleanup and cfg['parameter_preset']=='Picasso' and job.engine!='A MATLAB':
         from importlib.util import find_spec
         if find_spec('picasso') is None:
             raise ImportError('Picasso is missing in this Python environment.')
-    if job.engine=='A MATLAB' and {'postfit', 'reconstruct'}.intersection(job.modules):
+    if job.engine=='A MATLAB' and {'pre_drift_postfit','drift','postfit','reconstruct'}.intersection(job.modules):
         if not Path(cfg['table_python']).is_file():
             raise FileNotFoundError('The configured Python executable for localization tables is missing.')
     if 'localize' in job.modules:
@@ -365,6 +418,10 @@ def inspect_input(config):
             occupied = np.sort(table.frame.unique())
     if 'drift' not in config['modules']:
         return frame_count
+    # Cleanup can change the first/last observed frame and occupied bins.
+    # Author routines validate the final retained timeline after cleanup.
+    if 'pre_drift_postfit' in config['modules']:
+        return frame_count
     if occupied is not None and occupied[0]!=1:
         raise ValueError('Drift correction requires the first localized frame to be frame 1.')
 
@@ -400,12 +457,18 @@ def inspect_input(config):
 def command(job, config_path):
     env = os.environ.copy()
     env.update(PYTHONUTF8='1',PYTHONUNBUFFERED='1')
+    if not env.get('NUMBA_CACHE_DIR'):
+        # Installed packages may be read-only. Reuse one writable cache across
+        # files and runs instead of compiling into package directories.
+        cache = job.output.parent/'.morstorm-numba-cache'
+        cache.mkdir(parents=True, exist_ok=True)
+        env['NUMBA_CACHE_DIR'] = str(cache)
     project = B if job.engine=='B Python' else A
     env['PYTHONPATH'] = os.pathsep.join(filter(None,(str(project/'python'),env.get('PYTHONPATH'))))
     if job.engine=='B Python':
         env['MORSTORM_B_LOCAL_PROVIDERS'] = job.config['local_b_provider_dir']
     if ('reconstruct' in job.modules or
-        any(stage in job.modules for stage in ('localize', 'postfit')) and job.config['parameter_preset']=='ThunderSTORM'):
+        any(stage in job.modules for stage in ('localize', 'pre_drift_postfit', 'postfit')) and job.config['parameter_preset']=='ThunderSTORM'):
         env.setdefault('JAVA_TOOL_OPTIONS','-Xmx10g')
     gui = Path(__file__).resolve().parent
     if job.engine=='A MATLAB':
@@ -443,10 +506,18 @@ def run_item(job, source, folder, notify, cancel):
     if cancel.is_set():
         raise JobCancelled()
     config = file_config(job,source,folder)
+    if cancel.is_set():
+        raise JobCancelled()
     config_path = folder/'run-config.json'
     save_json(config_path,config)
     save_parameters(folder, config)
+    if cancel.is_set():
+        raise JobCancelled()
     frames = inspect_input(config)
+    # Inspection can include a complete table read. Check before doing any more
+    # work if that blocking read has already consumed this file's time budget.
+    if cancel.is_set():
+        raise JobCancelled()
     notify('inspection',frames)
     source_hash = fingerprint(source, cancel)
     if cancel.is_set():
@@ -462,7 +533,11 @@ def run_item(job, source, folder, notify, cancel):
         save_json(config_path, config)
         save_parameters(folder, config)
         notify('crop', applied)
+    if cancel.is_set():
+        raise JobCancelled()
     args,env = command(job,config_path)
+    if cancel.is_set():
+        raise JobCancelled()
     python = Path(sys.executable)
     if python.name.lower() == 'pythonw.exe':
         python = python.with_name('python.exe')
@@ -477,6 +552,11 @@ def run_item(job, source, folder, notify, cancel):
                     log.flush()
                     if line.startswith('::morstorm-stage::'):
                         notify('stage',line.strip().split('::')[-1])
+                    elif line.startswith('::morstorm-progress::'):
+                        try:
+                            notify('progress',json.loads(line[len('::morstorm-progress::'):]))
+                        except (TypeError,ValueError):
+                            notify('log',line)
                     else:
                         notify('log',line)
                         if line.strip():
@@ -502,12 +582,13 @@ def run_item(job, source, folder, notify, cancel):
     required = [name for stage in job.modules for name in ARTIFACTS.get(stage,())]
     if 'localize' in job.modules:
         required.append(result['localization']['output'])
-    required.extend(result[stage]['output'] for stage in ('postfit', 'reconstruct') if stage in job.modules)
-    if 'postfit.hdf5' in required:
-        required.append('postfit.yaml')
+    required.extend(result[stage]['output'] for stage in ('pre_drift_postfit','postfit','reconstruct') if stage in job.modules)
+    required.extend(str(Path(name).with_suffix('.yaml')) for name in required.copy() if Path(name).suffix.lower() in ('.h5','.hdf5'))
     if any(not (folder/name).is_file() for name in required):
         raise RuntimeError('The selected modules did not produce all expected artifacts.')
     save_object_map(folder, result)
+    if cancel.is_set():
+        raise JobCancelled()
     return {**result,'input_sha256':source_hash}
 
 
@@ -515,14 +596,19 @@ def run(job, notify, cancel=None):
     """Run each file in isolation and save a progress ledger in the job folder."""
     cancel = cancel if cancel is not None else Event()
     try:
+        timeout = file_timeout_minutes(job.config)
+        continue_errors = continue_on_error(job.config)
         paths = inputs(job)
         check_dependencies(job)
         job.output.mkdir(parents=True,exist_ok=False)
         from run_records import save_parameters
-        save_parameters(job.output, {**job.config, 'input': {**job.config['input'], 'path': str(job.source)},
+        save_parameters(job.output, {**job.config, 'continue_on_error':continue_errors,
+                                    'input': {**job.config['input'], 'path': str(job.source)},
                                     'output_dir': str(job.output), 'input_mode': 'folder' if job.folder_mode else 'file'})
         report = {'engine':job.engine,'modules':list(job.modules),'input':str(job.source),
-                  'input_mode':'folder' if job.folder_mode else 'file','status':'running','total':len(paths),'files':[]}
+                  'input_mode':'folder' if job.folder_mode else 'file','status':'running','total':len(paths),
+                  'file_timeout_minutes':timeout,'continue_on_error':continue_errors,
+                  'stopped_on_error':False,'files':[]}
         report_path = job.output/'batch-report.json'
         save_json(report_path,report)
         notify('batch_start',len(paths))
@@ -532,28 +618,54 @@ def run(job, notify, cancel=None):
             stem = re.sub(r'[^\w.-]+','_',source.stem).strip('._')[:56] or 'input'
             folder = job.output/f'{index:03d}-{stem}'
             folder.mkdir()
-            item = {'source':str(source),'output':folder.name,'status':'running'}
+            item = {'source':str(source),'output':folder.name,'status':'running',
+                    'file_timeout_minutes':timeout,'elapsed_seconds':0.0}
             report['files'].append(item)
             save_json(report_path,report)
             notify('file',(index,len(paths),source.name,folder))
+            control = FileDeadline(cancel, timeout)
+            result = None
             try:
-                result = run_item(job,source,folder,notify,cancel)
+                result = run_item(job,source,folder,notify,control)
+                if control.is_set():
+                    raise JobCancelled()
                 item.update(status='complete',localizations=result['localizations'],last_frame=result['last_frame'])
-                save_json(folder/'manifest.json',{**item,**result,'modules':list(job.modules),'engine':job.engine})
             except JobCancelled:
-                item.update(status='cancelled')
-                save_json(folder/'manifest.json',{**item,'modules':list(job.modules),'engine':job.engine})
+                # Global cancellation always wins, including a click arriving
+                # in the same polling interval as the per-file deadline.
+                item.update(status='cancelled' if cancel.is_set() or not control.timed_out else 'timed_out')
             except Exception as error:
-                item.update(status='failed',error=str(error))
-                save_json(folder/'manifest.json',{**item,'modules':list(job.modules),'engine':job.engine})
+                if cancel.is_set():
+                    item.update(status='cancelled')
+                elif control.timed_out:
+                    item.update(status='timed_out')
+                else:
+                    item.update(status='failed',error=str(error))
+            item['elapsed_seconds'] = control.elapsed_seconds
+            if item['status'] == 'timed_out':
+                item['error'] = (f'Per-file timeout reached ({control.limit_seconds:g} seconds; '
+                                 f'elapsed {item["elapsed_seconds"]:.3f} seconds).')
+            if item['status'] == 'failed':
+                with (folder/'console.log').open('a', encoding='utf-8') as log:
+                    log.write(f'\n[MorSTORM] Failed: {item["error"]}\n')
+            manifest = {**((result or {}) if item['status']=='complete' else {}), **item,
+                        'modules':list(job.modules),'engine':job.engine}
+            save_json(folder/'manifest.json',manifest)
             save_json(report_path,report)
             notify('file_done',item.copy())
+            if item['status'] == 'failed' and not continue_errors:
+                report['stopped_on_error'] = True
+                break
         report['completed'] = sum(item['status']=='complete' for item in report['files'])
         report['failed'] = sum(item['status']=='failed' for item in report['files'])
+        report['timed_out'] = sum(item['status']=='timed_out' for item in report['files'])
         report['cancelled'] = sum(item['status']=='cancelled' for item in report['files'])
         report['unstarted'] = len(paths)-len(report['files'])
-        report['status'] = ('cancelled' if report['cancelled'] or report['unstarted'] else
-                            'completed_with_failures' if report['failed'] else 'complete')
+        cancelled = cancel.is_set() or report['cancelled'] > 0
+        report['stopped_on_error'] = report['stopped_on_error'] and not cancelled
+        report['status'] = ('cancelled' if cancelled else
+                            'stopped_on_error' if report['stopped_on_error'] else
+                            'completed_with_failures' if report['failed'] or report['timed_out'] else 'complete')
         save_json(report_path,report)
         notify('complete',report)
     except Exception as error:
