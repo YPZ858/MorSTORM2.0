@@ -199,6 +199,11 @@ def configured_profile(profile, modules, pixel, period, camera, render_pixel):
         cfg['render']['pixel_size_nm'] = number(render_pixel,'Render pixel size')
         cfg['morphology']['metrics'] = parse_metrics(cfg['morphology'].get('metrics'))
     if 'localize' in modules:
+        skip = raw_crop.validate_skip(cfg.get('raw_skip_frames', 0))
+        if skip:
+            cfg['raw_skip_frames'] = skip
+        else:
+            cfg.pop('raw_skip_frames', None)
         crop = raw_crop.validate(cfg.get('raw_crop'))
         if crop:
             cfg['raw_crop'] = crop
@@ -221,6 +226,7 @@ def configured_profile(profile, modules, pixel, period, camera, render_pixel):
             loc['camera_options'] = f'{macro} pixelsize={pixel:.17g}'.strip()
     else:
         cfg.pop('raw_crop', None)
+        cfg.pop('raw_skip_frames', None)
     cfg['modules'] = list(modules)
     cfg['parameter_preset'] = profile.backend
     return cfg
@@ -345,6 +351,10 @@ def inspect_input(config):
         with tifffile.TiffFile(source) as tif:
             series = raw_crop.movie_series(tif)
             frame_count = int(series.shape[0]) if series.axes in raw_crop.STACK_AXES else 1
+            skipped = raw_crop.validate_skip(config.get('raw_skip_frames', 0))
+            if skipped >= frame_count:
+                raise ValueError(f'Skipping {skipped} frames leaves no input frames (stack: {frame_count}).')
+            frame_count -= skipped
     else:
         if str(B/'python') not in sys.path:
             sys.path.insert(0,str(B/'python'))
@@ -441,11 +451,11 @@ def run_item(job, source, folder, notify, cancel):
     source_hash = fingerprint(source, cancel)
     if cancel.is_set():
         raise JobCancelled()
-    if 'raw_crop' in config:
+    if 'raw_crop' in config or config.get('raw_skip_frames', 0):
         notify('stage', 'crop')
-        working = folder/'raw-cropped.tif'
-        applied = raw_crop.crop_tiff(source, working, config['raw_crop'], cancel.is_set,
-                                     config['input']['pixel_size_nm'])
+        working = folder/('raw-cropped.tif' if 'raw_crop' in config else 'raw-trimmed.tif')
+        applied = raw_crop.crop_tiff(source, working, config.get('raw_crop'), cancel.is_set,
+                                     config['input']['pixel_size_nm'], config.get('raw_skip_frames', 0))
         if applied is None or cancel.is_set():
             raise JobCancelled()
         config['crop_applied'] = applied

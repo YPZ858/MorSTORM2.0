@@ -84,7 +84,7 @@ def infer_ceiling(histogram, dtype):
     return None
 
 
-def analyze(path, *, pairs=48, tile_size=128, cutoff=.45, region=None,
+def analyze(path, *, pairs=48, tile_size=128, cutoff=.45, region=None, skip_frames=0,
             cancelled=lambda:False, notify=lambda message:None):
     path = Path(path).expanduser().resolve()
     original_stat = path.stat()
@@ -95,11 +95,14 @@ def analyze(path, *, pairs=48, tile_size=128, cutoff=.45, region=None,
     if not np.isfinite(cutoff) or not .25 <= cutoff <= .49:
         raise ValueError('The spectral cutoff must be between 0.25 and 0.49 cycles/pixel.')
     region = raw_crop.validate(region)
+    skip_frames = raw_crop.validate_skip(skip_frames)
     rows = []
     lag2_rows = []
     digest = sha256()
     with movie_frames(path) as (read, metadata):
         count, height, width = metadata['shape_tyx']
+        if count-skip_frames < 4:
+            raise ValueError('Camera reference analysis needs at least four frames after skipping.')
         bounds = [0,0,width,height]
         if region:
             bounds = [int(np.floor(region['left']*width/100)), int(np.floor(region['top']*height/100)),
@@ -108,7 +111,7 @@ def analyze(path, *, pairs=48, tile_size=128, cutoff=.45, region=None,
         size = min(tile_size, 2**int(np.floor(np.log2(min(right-left,bottom-top)))))
         if size < 16:
             raise ValueError('The camera reference region must be at least 16 by 16 pixels.')
-        starts = np.unique(np.linspace(0,count-2,min(pairs,count//2),dtype=int))
+        starts = np.unique(np.linspace(skip_frames,count-2,min(pairs,(count-skip_frames)//2),dtype=int))
         dtype = np.dtype(metadata['dtype'])
         if dtype.kind != 'u' or dtype.itemsize > 2:
             raise ValueError('Camera reference analysis accepts unscaled unsigned 8-bit or 16-bit raw stacks.')
@@ -233,6 +236,7 @@ def analyze(path, *, pairs=48, tile_size=128, cutoff=.45, region=None,
                         'sample_checksum_scope':'Selected first/second frame pixels in the calibration region',
                         **metadata},
               'sampling':{'pair_start_frames_1based':(starts+1).tolist(),'tile_size_px':size,
+                          'skipped_initial_frames':skip_frames,
                           'region_percent':region,'bounds_xyxy_px':bounds,'accepted_tiles':len(rows),
                           'rejected_tiles':rejected,'cutoff_cycles_per_px':cutoff,
                           'lag2_extra_frames_1based':[int(index)+3 for group,index in enumerate(starts) if group%4==0 and index+2<count],
@@ -347,8 +351,9 @@ if __name__ == '__main__':
     parser.add_argument('--pairs',type=int,default=48)
     parser.add_argument('--tile-size',type=int,default=128)
     parser.add_argument('--cutoff',type=float,default=.45)
+    parser.add_argument('--skip-first-frames',type=int,default=0)
     args = parser.parse_args()
-    result,points = analyze(args.movie,pairs=args.pairs,tile_size=args.tile_size,cutoff=args.cutoff,
+    result,points = analyze(args.movie,pairs=args.pairs,tile_size=args.tile_size,cutoff=args.cutoff,skip_frames=args.skip_first_frames,
                             notify=lambda message:print(message,flush=True))
     save_report(args.output,result,points)
     print(json.dumps({'status':result['status'],'fit':result['fit'],'output':str(args.output)},indent=2),flush=True)

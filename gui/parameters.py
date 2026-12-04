@@ -5,9 +5,11 @@ import csv
 import json
 import math
 import re
+from pathlib import Path
 
 import runner
 import raw_crop
+import thunderstorm_options as ts
 
 with (runner.B/'shared/morphology-metrics.tsv').open(encoding='utf-8', newline='') as stream:
     METRICS = tuple(csv.DictReader(stream, delimiter='\t'))
@@ -40,6 +42,10 @@ class Field:
 CHOICES = {'bool': ('false', 'true'), 'flag': ('0', '1'), 'fit': ('sigma', 'sigmaxy'),
            'interp': ('linear', 'nearest', 'pchip', 'spline'), 'connect': ('4', '8'),
            'dimensions': ('2D', '3D'), 'renderer': ('Histograms', 'Averaged shifted histograms')}
+CHOICES.update(ts_filter=tuple(ts.FILTERS), ts_detector=tuple(ts.DETECTORS), ts_estimator=tuple(ts.ESTIMATORS),
+               ts_method=('Least squares', 'Weighted Least squares', 'Maximum likelihood'),
+               ts_connect=('4-neighbourhood','8-neighbourhood'), ts_pattern=('box','cross'),
+               ts_renderer=tuple(ts.RENDERERS))
 PIXEL = Field('camera_pixel', 'Camera pixel size', '相机像素大小', 'nm/px')
 SEGMENT = Field('segment_frames', 'Frames per segment', '每段帧数', 'frames / 帧', 'int')
 RENDER = Field('render_pixel', 'Render pixel size', '渲染像素大小', 'nm/px')
@@ -66,19 +72,46 @@ TS_CAMERA = (
     Field('quantumefficiency', 'Quantum efficiency', '量子效率', '0–1', 'fraction', True),
 )
 TS_ANALYSIS = (
-    Field('filter', 'Filter', '滤波器', kind='text', optional=True),
+    Field('filter', 'Filter', '滤波器', kind='ts_filter'),
     Field('scale', 'Wavelet scale', '小波尺度', 'px', optional=True),
     Field('order', 'Wavelet order', '小波阶数', kind='int', optional=True),
-    Field('detector', 'Detector', '检测器', kind='text', optional=True),
-    Field('connectivity', 'Detector neighborhood', '检测器邻域', kind='text', optional=True),
+    Field('filterwidth', 'Filter sigma', '滤波 sigma', 'px', optional=True),
+    Field('size', 'Filter kernel side', '滤波核边长', 'px', 'int', True),
+    Field('size1', 'First averaging kernel side', '第一平均核边长', 'px', 'int', True),
+    Field('size2', 'Second averaging kernel side', '第二平均核边长', 'px', 'int', True),
+    Field('sigma1', 'First Gaussian sigma', '第一高斯 sigma', 'px', optional=True),
+    Field('sigma2', 'Second Gaussian sigma', '第二高斯 sigma', 'px', optional=True),
+    Field('pattern', 'Median kernel pattern', '中值滤波核形状', kind='ts_pattern', optional=True),
+    Field('detector', 'Detector', '检测器', kind='ts_detector'),
+    Field('connectivity', 'Detector neighborhood', '检测器邻域', kind='ts_connect', optional=True),
+    Field('radius', 'Dilation radius', '膨胀半径', 'px', 'int', True),
+    Field('watershed', 'Watershed segmentation', '分水岭分割', kind='bool', optional=True),
     Field('threshold', 'Detection threshold expression', '检测阈值表达式', 'macro / 宏', 'text', True),
-    Field('estimator', 'PSF estimator', 'PSF 估计器', kind='text', optional=True),
+    Field('estimator', 'PSF estimator', 'PSF 估计器', kind='ts_estimator'),
     Field('sigma', 'Initial PSF sigma', 'PSF 初始 sigma', 'px', optional=True),
     Field('fitradius', 'Fitting radius', '拟合半径', 'px', 'int', True),
-    Field('method', 'Fitting method', '拟合方法', kind='text', optional=True),
+    Field('method', 'Fitting method', '拟合方法', kind='ts_method', optional=True),
+    Field('calibrationpath', '3D astigmatism calibration file', '3D 像散标定文件', kind='path', optional=True),
     Field('full_image_fitting', 'Fit full image', '拟合整幅图像', kind='bool', optional=True),
     Field('mfaenabled', 'Enable multi-emitter fitting', '启用多发射体拟合', kind='bool', optional=True),
-    Field('renderer', 'ThunderSTORM renderer', 'ThunderSTORM 渲染器', kind='text', optional=True),
+    Field('nmax', 'Maximum emitters per fitting region', '每拟合区域最大发射体数', kind='int', optional=True),
+    Field('pvalue', 'Model selection p-value', '模型选择 p 值', kind='fraction', optional=True),
+    Field('keep_same_intensity', 'Same intensity for all emitters', '所有发射体使用相同强度', kind='bool', optional=True),
+    Field('fixed_intensity', 'Limit emitter intensity range', '限制发射体强度范围', kind='bool', optional=True),
+    Field('expected_intensity', 'Emitter intensity range (min:max)', '发射体强度范围（最小:最大）', 'counts / 计数', 'text', True),
+    Field('renderer', 'Analysis renderer (batch)', '定位渲染器（批处理）', kind='ts_renderer'),
+    Field('magnification', 'Visualization magnification', '可视化放大倍数', '×', optional=True),
+    Field('repaint', 'Repaint interval', '刷新间隔', 'frames / 帧', 'int', True),
+    Field('shifts', 'ASH shifts per axis', '每轴 ASH 平移次数', kind='int', optional=True),
+    Field('threed', '3D visualization', '三维可视化', kind='bool', optional=True),
+    Field('colorizez', 'Color by Z', '按 Z 着色', kind='bool', optional=True),
+    Field('zrange', 'Z range (min:step:max)', 'Z 范围（最小:步长:最大）', 'nm', 'text', True),
+    Field('zshifts', 'ASH Z shifts', 'ASH 的 Z 平移次数', kind='int', optional=True),
+    Field('dxforce', 'Use fixed XY rendering width', '固定 XY 渲染宽度', kind='bool', optional=True),
+    Field('dx', 'XY rendering width', 'XY 渲染宽度', 'nm', optional=True),
+    Field('dzforce', 'Use fixed Z rendering width', '固定 Z 渲染宽度', kind='bool', optional=True),
+    Field('dz', 'Z rendering width', 'Z 渲染宽度', 'nm', optional=True),
+    Field('avg', 'Histogram averaging radius', '直方图平均半径', 'px', 'count', True),
 )
 TS_EXTRAS = (
     Field('extra_camera', 'Other camera macro options', '其他相机宏参数', 'macro / 宏', 'macro', True),
@@ -152,8 +185,8 @@ FIELDS = {'Picasso': (PIXEL, *PICASSO_CAMERA, *PICASSO_FIT),
 
 FIXED = {
     'Picasso': ('Fixed: upstream 2D MLE and Qe = 1 (metadata only).', '固定：原版 2D MLE，Qe = 1（仅元数据）。'),
-    'ThunderSTORM': ('Fixed: localization export to CSV. Blank options are omitted from the ImageJ macro.',
-                     '固定：定位结果导出为 CSV。空白选项不传给 ImageJ 宏。'),
+    'ThunderSTORM': ('Native method menus and method-specific parameters. Export: CSV. Blank optional camera options are omitted.',
+                     '使用原版方法菜单及其对应参数，定位结果导出为 CSV。空白可选相机参数不传给宏。'),
     'meanshift': ('Fixed: author time bin construction and drift origin. Flags use 0 = off, 1 = on.',
                   '固定：作者的时间分箱方式和漂移参考原点。标志位 0 为关闭，1 为开启。'),
     'npcloud': ('Fixed: report the author’s first pass. The author routine also computes pass 2.',
@@ -231,9 +264,11 @@ def parse_field(field, value):
         if field.kind == 'bool':
             return text == 'true'
         return int(text) if field.kind in ('flag', 'connect') else text
-    if field.kind in ('text', 'macro'):
+    if field.kind in ('text', 'macro', 'path'):
         if not text or '\n' in text or '\r' in text:
             raise ValueError(f'{field.en}: enter a single line.')
+        if field.kind=='path' and not Path(text).expanduser().is_file():
+            raise ValueError(f'{field.en}: select an existing calibration file.')
         return text
     value = runner.number(text, field.en, integer=field.kind in ('int', 'bins', 'odd', 'count'),
                           minimum={'bins': 2, 'odd': 3}.get(field.kind, 0),
@@ -256,6 +291,9 @@ def fields_from_macros(localization):
                 option = options.pop(field.key)
                 result[field.key] = 'true' if option is None and field.kind == 'bool' else option
         result[extra.key] = macro_text(options)
+    if result.get('filter') in ('Gaussian filter','Lowered Gaussian filter') and 'filterwidth' not in result:
+        # Legacy recorder macros shared sigma between filter and estimator.
+        result['filterwidth'] = result.get('sigma',1.6)
     return result
 
 
@@ -269,7 +307,7 @@ def values(config, panel):
                 'box_size': loc['box_size'], 'min_net_gradient': loc['min_net_gradient'],
                 **{key: loc.get(key, default) for key, default in PICASSO_DEFAULTS.items()}}
     if panel == 'ThunderSTORM':
-        return {'camera_pixel': config['input']['pixel_size_nm'], **fields_from_macros(config['localization'])}
+        return {'camera_pixel': config['input']['pixel_size_nm'], **ts.defaults(fields_from_macros(config['localization']))}
     if panel == 'morphology':
         return {'render_pixel': config['render']['pixel_size_nm'], 'exclude_border': False,
                 'metrics': METRIC_DEFAULTS.copy(), **config['morphology']}
@@ -283,7 +321,25 @@ def values(config, panel):
 
 
 def set_values(config, panel, incoming):
-    parsed = {field.key: parse_field(field, incoming.get(field.key)) for field in FIELDS[panel]}
+    if panel=='ThunderSTORM':
+        incoming = dict(incoming)
+        extras = macro_options(incoming.get('extra_analysis') or '')
+        # Older presets stored newly exposed controls in the free-form field.
+        for field in TS_ANALYSIS:
+            if field.key in extras:
+                if incoming.get(field.key) not in (None, '', ts.defaults({}).get(field.key)):
+                    raise ValueError('Set named ThunderSTORM options in their dedicated fields.')
+                incoming[field.key] = extras.pop(field.key)
+        incoming['extra_analysis'] = macro_text(extras)
+        active = ts.active_keys(incoming)
+        analysis_keys = {f.key for f in TS_ANALYSIS}
+        completed = ts.defaults(incoming)
+        parsed = {f.key: parse_field(f,completed.get(f.key)) if f.key not in analysis_keys or f.key in active else None
+                  for f in FIELDS[panel]}
+        if 'calibrationpath' in active and not parsed['calibrationpath']:
+            raise ValueError('Select a calibration file for the 3D astigmatism estimator.')
+    else:
+        parsed = {field.key: parse_field(field, incoming.get(field.key)) for field in FIELDS[panel]}
     if panel in STAGE_DEFAULTS:
         if panel == 'ThunderSTORM postfit' and any(c in (parsed['formula'] or '') for c in '[]'):
             raise ValueError('A ThunderSTORM filter expression cannot contain square brackets.')
@@ -397,6 +453,9 @@ def import_preset(path, backend_hint):
         resolved = deepcopy(profile.config)
         resolved['input']['pixel_size_nm'] = runner.number(incoming['input']['pixel_size_nm'], 'Camera pixel size')
         if mode == 'raw':
+            skipped = raw_crop.validate_skip(config.get('raw_skip_frames', 0))
+            if skipped:
+                resolved['raw_skip_frames'] = skipped
             crop = raw_crop.validate(config.get('raw_crop'))
             if crop:
                 resolved['raw_crop'] = crop

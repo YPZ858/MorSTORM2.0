@@ -13,6 +13,7 @@ import numpy as np
 import camera_reference
 import parameters
 import runner
+import raw_crop
 
 
 class CameraReferenceDialog:
@@ -97,6 +98,7 @@ class CameraReferenceDialog:
             cutoff = float(self.cutoff.get())
             parent = Path(self.workspace.output.get()).expanduser().resolve()
             crop = deepcopy(self.workspace.crop_region)
+            skipped = raw_crop.validate_skip(self.workspace.skip_frames.get())
             current_fields = parameters.values(self.workspace.profile.config,'ThunderSTORM')
         except (OSError,ValueError) as error:
             messagebox.showerror(self.text('Check settings','检查设置'),str(error),parent=self.window)
@@ -114,7 +116,7 @@ class CameraReferenceDialog:
         def worker():
             try:
                 report,points = camera_reference.analyze(
-                    source,pairs=pairs,tile_size=size,cutoff=cutoff,region=crop,
+                    source,pairs=pairs,tile_size=size,cutoff=cutoff,region=crop,skip_frames=skipped,
                     cancelled=self.cancel.is_set,notify=lambda value:self.queue.put(('progress',value)))
                 camera_reference.check_cancel(self.cancel.is_set)
                 comparison = camera_reference.compare_current_settings(points,current_fields)

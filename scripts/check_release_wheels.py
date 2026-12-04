@@ -15,7 +15,9 @@ def main(directory):
             names = set(wheel.namelist())
             assert f'{package}/resources/morstorm-morphology.jar' in names
             with ZipFile(BytesIO(wheel.read(f'{package}/resources/morstorm-morphology.jar'))) as bridge:
-                assert set(bridge.namelist())=={'MorstormMorphology.class','MorstormThunderstorm.class','morphology-metrics.tsv'}
+                assert set(bridge.namelist())=={'MorstormMorphology.class','MorstormThunderstorm.class','morphology-metrics.tsv',
+                    'MorstormFilterUI.class','MorstormFilterUI$Gaussian.class','MorstormFilterUI$Lowered.class',
+                    'META-INF/services/cz.cuni.lf1.lge.ThunderSTORM.filters.ui.IFilterUI'}
             assert f'{package}/resources/morphology-metrics.tsv' in names
             assert any(name.endswith('/LICENSE') for name in names)
             assert not any(name.endswith(('native/aim.py','native/npcloud.py','.mexw64','.tiff','.mat')) for name in names)

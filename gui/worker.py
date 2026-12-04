@@ -36,13 +36,19 @@ def run(package, config_path):
             locs = pipeline.read_localizations(inp['path'], inp)
         if module == 'drift':
             drift = {**config['drift'], '_run_dir': str(output/'drift-author')}
-            curve, result['drift'] = pipeline.estimate(locs.table, drift)
-            locs.table[locs.axes] = locs.table[locs.axes].to_numpy() - curve[locs.table.frame.to_numpy() - 1]
+            # Author routines use a timeline starting at their first localized frame.
+            # Keep original frame numbers in all public tables and drift.csv.
+            frame_offset = int(locs.table.frame.min())-1 if config.get('raw_skip_frames', 0) else 0
+            drift_table = locs.table.copy()
+            drift_table['frame'] -= frame_offset
+            curve, result['drift'] = pipeline.estimate(drift_table, drift)
+            result['drift']['original_frame_origin_1based'] = frame_offset + 1
+            locs.table[locs.axes] = locs.table[locs.axes].to_numpy() - curve[drift_table.frame.to_numpy() - 1]
             pipeline.write_exports(locs, output)
             picasso = locs.metadata['format'] == 'picasso'
             inp = {'path': str(output / ('picasso_corrected.hdf5' if picasso else 'corrected.csv')),
                    'format': 'picasso' if picasso else 'csv', 'pixel_size_nm': drift['pixel_size_nm']}
-            pd.DataFrame(np.column_stack((np.arange(1, len(curve) + 1), curve)),
+            pd.DataFrame(np.column_stack((np.arange(1, len(curve) + 1)+frame_offset, curve)),
                          columns=['frame'] + ['d' + axis for axis in locs.axes]).to_csv(
                 output/'drift.csv', index=False, float_format='%.12g')
         elif module == 'morphology':

@@ -4,6 +4,8 @@
 
 MorSTORM 支持定位、漂移校正和形态分析三个模块。界面顶部切换 A/B，提供中英文入口、模块单跑与串行、单文件和文件夹模式。ThunderSTORM 与 Picasso 都可以从 TIFF 独立定位，形态分析统一调用 Fiji 的 MorphoLibJ。
 
+ThunderSTORM 的方法改为原版名称的下拉菜单，并显示所选方法对应的参数。在 **处理范围** 旁填写 **跳过开头帧数**，可在定位及相机参考估计前排除采集开头的指定帧数。设置随 A/B 共用预设保存，定位表和漂移表保留原始帧号。[下拉菜单与跳帧说明](docs/THUNDERSTORM_CONTROLS.md)
+
 ![MorSTORM 中文工作台](docs/images/workspace-zh.png)
 
 选择 ThunderSTORM 后，可用 **预估 offset / photons2adu…** 根据当前 raw 数据预估这两个参数，采用噪声等效计数尺度。其余四个相机字段用于编码这一等效模型，不是分别预估的物理标定值。程序识别饱和区域，给出统计区间和独立帧对验证结果，并可应用到 A/B 共用配置及保存预设。[数据驱动相机参考](docs/CAMERA_REFERENCE.md)

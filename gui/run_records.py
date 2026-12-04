@@ -25,6 +25,11 @@ def save_parameters(folder, config):
     for panel in panels:
         values = parameters.values(snapshot, panel)
         details[panel] = {field.key: values.get(field.key) for field in parameters.FIELDS[panel]}
+        if panel=='ThunderSTORM':
+            import thunderstorm_options as ts
+            inactive={field.key for field in parameters.TS_ANALYSIS}-ts.active_keys(values)
+            for key in inactive:
+                details[panel][key]=None
     snapshot['parameter_details'] = details
     snapshot['snapshot_written_utc'] = datetime.now(timezone.utc).isoformat()
     runner.save_json(folder/'parameters.json', snapshot)
@@ -43,8 +48,9 @@ def save_parameters(folder, config):
                        ('Input / 输入', config['input']),
                        ('Output / 输出', config['output_dir']),
                        ('Fiji', config['morphology'].get('fiji_dir')),
+                       ('Skip first frames / 跳过开头帧数', config.get('raw_skip_frames', 0)),
                        ('Crop percent / 裁剪比例', config.get('raw_crop')),
-                       ('Applied crop / 实际裁剪范围', config.get('crop_applied'))):
+                       ('Applied input preparation / 实际输入预处理', config.get('crop_applied'))):
         lines.append(f'| {key} | {cell(value)} |')
     if config.get('camera_reference'):
         lines.extend(['', 'Camera reference / 数据驱动参数参考', '',

@@ -165,7 +165,7 @@ class ParameterPresets(unittest.TestCase):
     def test_custom_thunderstorm_preset_reaches_every_engine(self):
         profile = runner.load_profile('raw', 'ThunderSTORM', 'meanshift')
         camera = parameters.values(profile.config, 'ThunderSTORM')
-        camera.update(threshold='mean(Wave.F1) + 2*std(Wave.F1)', sigma=1.6,
+        camera.update(threshold='mean(Wave.F1) + 2*std(Wave.F1)', sigma=1.6, mfaenabled=True,
                       extra_analysis='nmax=3 keep_same_intensity=false')
         parameters.set_values(profile.config, 'ThunderSTORM', camera)
         drift = parameters.values(profile.config, 'meanshift')

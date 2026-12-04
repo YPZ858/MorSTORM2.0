@@ -52,6 +52,9 @@ class CameraReference(unittest.TestCase):
             self.assertFalse(camera_reference.matches_settings(changed,record))
             np.testing.assert_array_equal(tifffile.imread(path),movie)
             self.assertEqual(points.shape[1],8)
+            trimmed,_ = camera_reference.analyze(path,pairs=20,tile_size=64,skip_frames=4)
+            self.assertGreaterEqual(min(trimmed['sampling']['pair_start_frames_1based']),5)
+            self.assertEqual(trimmed['sampling']['skipped_initial_frames'],4)
             camera_reference.save_report(Path(directory)/'report',report,points)
             self.assertTrue((Path(directory)/'report/camera-reference.md').is_file())
 

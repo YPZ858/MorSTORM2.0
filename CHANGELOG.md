@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Replaces ThunderSTORM free-text method names with native filter, detector, estimator, fitting-method, and visualization menus. Shows the selected modules' controls and native defaults. Gaussian filter sigma and initial PSF sigma can be set independently through a scoped native UI adapter.
+- Adds a shared A/B initial-frame exclusion setting for single TIFFs and folders. Combines temporal trimming with percentage cropping, applies the exclusion to camera-reference sampling, and exports original frame numbers, including drift trajectories.
 - Adds a bilingual assistant to estimate ThunderSTORM `offset` and `photons2adu`, using sampled pair differences and tiled Fourier noise statistics.
 - Reports clipping, statistical uncertainty, held-out prediction error, spectral sensitivity, and temporal stability. Supported references can be applied to shared A/B settings and exported as presets.
 - Separates the two estimates from four effective-count model settings in the interface, presets, reports, and manifests. Records the count basis and source diagnostics with run parameters. Camera offset accepts signed effective offsets.

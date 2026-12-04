@@ -23,6 +23,12 @@ ZH = {
     'Table backend':'定位表来源', 'Time bins':'时间箱数', 'Frames per segment':'每段帧数',
     'Render pixel (nm)':'渲染像素（nm）', 'Camera pixel (nm)':'相机像素（nm）',
     'Scope':'处理范围', 'Single file':'单文件', 'Folder':'文件夹', 'Input':'输入',
+    'Skip first frames':'跳过开头帧数',
+    'Native default':'原版默认值',
+    'Skip first {count} frames; keep original frame numbers.':'跳过开头 {count} 帧；保留原始帧号。',
+    'Retained input: {frames:,} frames · original frames {first:,}–{last:,}.':'保留输入 {frames:,} 帧 · 原始帧号 {first:,}–{last:,}。',
+    'Drift checks use the retained timeline and the localized frames.':'漂移校正检查使用保留时间轴及实际定位帧。',
+    'Preparing TIFF input':'正在准备 TIFF 输入',
     'Output parent':'结果父目录', 'Browse':'浏览', 'Restore audit values':'恢复审计参数',
     'Run selected modules':'运行所选模块', 'Run and results':'运行与结果', 'Ready':'就绪',
     'Preparing inputs':'准备输入', 'Checking file':'检查文件', 'Localization':'正在定位',
@@ -81,7 +87,7 @@ ZH = {
     'Cropped {frames:,} frames to {width} × {height} px · original XY origin ({left}, {top}) px':'已裁剪 {frames:,} 帧至 {width} × {height} 像素 · 原图 XY 起点 ({left}, {top}) 像素',
     '{ok} completed · {bad} failed · {pending} stopped or unstarted':'{ok} 个完成 · {bad} 个失败 · {pending} 个中止或未开始',
 }
-STAGE_TEXT = {'crop':'Cropping TIFF','localize':'Localization','drift':'Drift correction','postfit':'Post-fitting in progress',
+STAGE_TEXT = {'crop':'Preparing TIFF input','localize':'Localization','drift':'Drift correction','postfit':'Post-fitting in progress',
               'reconstruct':'Reconstruction','morphology':'Morphology'}
 WORKFLOW_LABELS = dict(zip(runner.MODULES,('Fit TIFF movie','Correct drift','Post-fitting',
                                          'ThunderSTORM reconstruction','Measure morphology')))
@@ -120,6 +126,7 @@ class Workspace:
         self.controls = []
         self.parameter_edits = {}
         self.crop_region = None
+        self.skip_frames = tk.StringVar(value='0')
         self.camera_reference = None
         self.profile = None
         self.job = self.current = None
@@ -240,7 +247,22 @@ class Workspace:
         self.morph_button.pack(side='left',padx=(6,0))
         ttk.Separator(left).grid(row=7,column=0,columnspan=4,sticky='ew',pady=6)
         self.label(left,'Scope').grid(row=8,column=0,sticky='w',pady=3)
-        self.combo(left,self.scope,(self.t('Single file'),self.t('Folder')),self.sync).grid(row=8,column=1,columnspan=3,sticky='ew',pady=3)
+        scope_row=ttk.Frame(left)
+        scope_row.grid(row=8,column=1,columnspan=3,sticky='ew',pady=3)
+        self.combo(scope_row,self.scope,(self.t('Single file'),self.t('Folder')),self.sync,width=11).pack(side='left')
+        self.label(scope_row,'Skip first frames').pack(side='left',padx=(10,5))
+        self.skip_entry=self.entry(scope_row,self.skip_frames,6)
+        self.skip_entry.pack(side='left')
+        digit_check=self.root.register(lambda text:not text or text.isascii() and text.isdigit())
+        self.skip_entry.configure(validate='key',validatecommand=(digit_check,'%P'))
+        def update_skip(_event=None):
+            if self.running:
+                return
+            if not self.skip_frames.get():
+                self.skip_frames.set('0')
+            self.sync()
+        self.skip_entry.bind('<FocusOut>',update_skip)
+        self.skip_entry.bind('<Return>',update_skip)
         self.input_entry=self.path_row(left,9,'Input',self.source,self.choose_input)
         self.crop_button=self.button(left,'Crop by percentage…',self.edit_crop)
         self.crop_button.grid(row=9,column=3,padx=(5,0),pady=3)
@@ -329,6 +351,9 @@ class Workspace:
             panels=(self.profile.method,'morphology',f'{backend} postfit','reconstruction')
             if raw:
                 panels=(backend,*panels)
+                skipped=raw_crop.validate_skip(self.skip_frames.get())
+                if skipped:
+                    self.profile.config['raw_skip_frames']=skipped
                 if self.crop_region:
                     self.profile.config['raw_crop']=self.crop_region.copy()
             for panel in panels:
@@ -359,6 +384,7 @@ class Workspace:
         self.crop_button.configure(text=self.t('Crop active…' if raw and self.crop_region else 'Crop by percentage…'))
         for widget,on in ((self.engine_combo,self.version.get()=='A'),(self.loc_combo,raw),(self.camera_button,raw and ready),
                           (self.crop_button,raw and ready),
+                          (self.skip_entry,raw and ready),
                           (self.camera_reference_button,raw and ready and backend=='ThunderSTORM'),
                           (self.method_combo,drift),(self.preset_combo,(drift or postfit) and not raw),(self.period_entry,drift),
                           (self.drift_button,drift and ready),(self.morph_button,morph and ready),
@@ -391,6 +417,8 @@ class Workspace:
             hint+='\n'+self.t('Selected: {name}',name=Path(source).name or source)
         if self.modules['localize'].get() and self.crop_region:
             hint+='\n'+self.t('X {left:g}–{right:g}% · Y {top:g}–{bottom:g}%',**self.crop_region)
+        if self.modules['localize'].get() and self.skip_frames.get() not in ('', '0'):
+            hint+='\n'+self.t('Skip first {count} frames; keep original frame numbers.',count=self.skip_frames.get())
         self.hint.set(hint)
 
     def choose_input(self):
@@ -520,7 +548,7 @@ class Workspace:
         else:
             title=self.t('MorphoLibJ parameters') if name=='morphology' else self.t('{method} parameters',method=title)
         dialog.title(title)
-        dialog.geometry('820x620' if name=='ThunderSTORM' else '750x440')
+        dialog.geometry('1020x720' if name=='ThunderSTORM' else '750x440')
         if name=='morphology':
             dialog.geometry('850x700')
         dialog.minsize(600,340)
@@ -544,26 +572,81 @@ class Workspace:
         defaults=parameters.values(self.audit_profile.config,name)
         shared={'camera_pixel':self.pixel,'render_pixel':self.render_pixel,
                 'segment_frames':self.period,'nTimeBin':self.period}
-        for index,label in enumerate(('Parameter','Unit','Value','Default' if name in parameters.STAGE_DEFAULTS else 'Audit default')):
+        default_title='Native default' if name=='ThunderSTORM' else 'Default' if name in parameters.STAGE_DEFAULTS else 'Audit default'
+        for index,label in enumerate(('Parameter','Unit','Value',default_title)):
             self.label(panel,label).grid(row=0,column=index,sticky='w',padx=5,pady=(0,4))
         fields={}
+        field_rows={}
+        default_labels={}
         for row,field in enumerate(parameters.FIELDS[name],1):
             if field.kind=='metrics':
                 continue
             unit=field.unit.split(' / ')[-1 if language else 0]
-            self.label(panel,field.zh if language else field.en).grid(row=row,column=0,sticky='w',padx=5,pady=3)
-            self.label(panel,unit,style='Hint.TLabel').grid(row=row,column=1,sticky='w',padx=5,pady=3)
+            label_widget=self.label(panel,field.zh if language else field.en)
+            label_widget.grid(row=row,column=0,sticky='w',padx=5,pady=3)
+            unit_widget=self.label(panel,unit,style='Hint.TLabel')
+            unit_widget.grid(row=row,column=1,sticky='w',padx=5,pady=3)
             value=shared[field.key].get() if field.key in shared else parameters.display(current.get(field.key))
             variable=tk.StringVar(value=value)
             fields[field.key]=variable
             if field.choices:
                 choices=(('',)+field.choices) if field.optional else field.choices
-                control=ttk.Combobox(panel,textvariable=variable,values=choices,state='readonly',width=13)
+                control=ttk.Combobox(panel,textvariable=variable,values=choices,state='readonly',width=43 if name=='ThunderSTORM' else 13)
+            elif field.kind=='path':
+                control=ttk.Frame(panel)
+                ttk.Entry(control,textvariable=variable,width=22).pack(side='left',fill='x',expand=True)
+                def choose_calibration(value=variable):
+                    chosen=filedialog.askopenfilename(parent=dialog,title='ThunderSTORM calibration',filetypes=[('YAML','*.yaml *.yml'),('All files','*')])
+                    if chosen:
+                        value.set(chosen)
+                ttk.Button(control,text=self.t('Browse'),command=choose_calibration).pack(side='right',padx=(5,0))
             else:
                 control=ttk.Entry(panel,textvariable=variable,width=19)
             control.grid(row=row,column=2,sticky='ew',padx=5,pady=3)
             default=parameters.display(defaults.get(field.key)) or self.t('Not specified')
-            ttk.Label(panel,text=default,wraplength=144,style='Hint.TLabel').grid(row=row,column=3,sticky='w',padx=5,pady=3)
+            default_widget=ttk.Label(panel,text=default,wraplength=144,style='Hint.TLabel')
+            default_widget.grid(row=row,column=3,sticky='w',padx=5,pady=3)
+            default_labels[field.key]=default_widget
+            field_rows[field.key]=(label_widget,unit_widget,control,default_widget)
+
+        if name=='ThunderSTORM':
+            import thunderstorm_options as ts
+            selections={key:fields[key].get() for key in ts.SELECTIONS}
+
+            def refresh_ts(changed=None):
+                if changed in ts.SELECTIONS:
+                    selected=fields[changed].get()
+                    before=selections[changed]
+                    selections[changed]=selected
+                    group=ts.SELECTIONS[changed]
+                    for key in set().union(*(set(options) for options in group.values())):
+                        fields[key].set(parameters.display(group[selected].get(key)))
+                    if changed=='filter':
+                        fields['threshold'].set(fields['threshold'].get().replace(ts.VARIABLES[before],ts.VARIABLES[selected]))
+                    if changed=='estimator':
+                        for key,value in ts.MFA.items():
+                            fields[key].set(parameters.display(value))
+                current_values={key:value.get() for key,value in fields.items()}
+                active=ts.active_keys(current_values)
+                analysis_keys={f.key for f in parameters.TS_ANALYSIS}
+                native_defaults=ts.defaults({key:fields[key].get() for key in ts.SELECTIONS})
+                for key,widgets in field_rows.items():
+                    for widget in widgets:
+                        widget.grid() if key not in analysis_keys or key in active else widget.grid_remove()
+                    if key in analysis_keys:
+                        default_labels[key].configure(text=parameters.display(native_defaults.get(key)) or '—')
+                canvas.configure(scrollregion=canvas.bbox('all'))
+
+            for key in ts.SELECTIONS:
+                fields[key].trace_add('write',lambda *_args,selected=key:refresh_ts(selected))
+            for key in ('mfaenabled','fixed_intensity','threed','dxforce','dzforce'):
+                fields[key].trace_add('write',lambda *_args:refresh_ts())
+            refresh_ts()
+            note=('Menus use the native ThunderSTORM names. Only parameters for the selected methods are sent. '
+                  'Localization runs in batch mode. Use the separate reconstruction stage to save a reconstruction TIFF.' if not language else
+                  '菜单使用 ThunderSTORM 原版名称，只传递所选方法的参数。定位以批处理运行；如需保存重建 TIFF，请使用独立的重建模块。')
+            ttk.Label(panel,text=note,wraplength=880,justify='left').grid(
+                row=len(parameters.FIELDS[name])+1,column=0,columnspan=4,sticky='ew',padx=5,pady=10)
 
         metric_vars={}
         if name=='morphology':
@@ -619,12 +702,14 @@ class Workspace:
         actions.pack(fill='x')
         ttk.Button(actions,text=self.t('Apply'),command=apply).pack(side='right')
         ttk.Button(actions,text=self.t('Cancel'),command=dialog.destroy).pack(side='right',padx=(0,6))
-        dialog.bind('<Return>',lambda _e:apply())
+        if name!='ThunderSTORM':
+            dialog.bind('<Return>',lambda _e:apply())
         dialog.bind('<Escape>',lambda _e:dialog.destroy())
 
     def restore_audit(self):
         self.parameter_edits.clear()
         self.crop_region = None
+        self.skip_frames.set('0')
         self.camera_reference = None
         self.sync(reset=True)
         self.detail.set(self.t('Audit parameters restored.'))
@@ -649,12 +734,16 @@ class Workspace:
         self.preset.set(profile.backend)
         self.method.set(next(label for label,method in runner.METHODS.items() if method==profile.method))
         self.crop_region = profile.config.get('raw_crop')
+        self.skip_frames.set(str(profile.config.get('raw_skip_frames',0)))
         self.camera_reference = profile.config.get('camera_reference')
         self.sync(reset=True)
         self.pixel.set(parameters.display(profile.config['input']['pixel_size_nm']))
         self.detail.set(self.t('Preset imported: {name}',name=Path(path).name))
 
     def save_preset(self):
+        self.sync()
+        if self.profile is None:
+            return
         try:
             config=parameters.export_preset(self.profile,self.selected(),self.pixel.get(),self.period.get(),self.render_pixel.get())
         except ValueError as error:
@@ -671,7 +760,10 @@ class Workspace:
                 self.detail.set(self.t('Preset saved: {name}',name=Path(path).name))
 
     def start(self):
-        if self.running or self.profile is None:
+        if self.running:
+            return
+        self.sync()
+        if self.profile is None:
             return
         if not self.persist_fiji(report=True) or self.profile is None:
             return
@@ -733,9 +825,15 @@ class Workspace:
             self.phase.set(self.t('Checking file')); self.detail.set(self.t('File {index}/{total} · {name}',index=index,total=total,name=name))
             self.append(f'\n[{index}/{total}] {name}\n'); self.open_file.state(['!disabled'])
         elif event=='inspection':
-            self.append(self.t('Input frame range ends at {frames:,}.',frames=value)+'\n')
+            skipped=getattr(self.job,'config',{}).get('raw_skip_frames',0)
+            if skipped:
+                self.append(self.t('Retained input: {frames:,} frames · original frames {first:,}–{last:,}.',
+                                   frames=value,first=skipped+1,last=value+skipped)+'\n')
+            else:
+                self.append(self.t('Input frame range ends at {frames:,}.',frames=value)+'\n')
             if self.modules['localize'].get() and self.modules['drift'].get():
-                self.append(self.t('Use the full stack for the initial frame check.')+'\n')
+                self.append(self.t('Drift checks use the retained timeline and the localized frames.' if skipped
+                                   else 'Use the full stack for the initial frame check.')+'\n')
         elif event=='crop':
             height, width = value['cropped_shape_yx']
             left, top, _, _ = value['bounds_xyxy_px']

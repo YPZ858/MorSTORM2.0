@@ -1,5 +1,6 @@
 include shared/MorstormMorphology.java
 include shared/MorstormThunderstorm.java
+include shared/MorstormFilterUI.java
 include shared/morstorm-morphology.jar
 include shared/thunderstorm.ijm
 include shared/morphology-metrics.tsv

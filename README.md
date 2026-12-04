@@ -6,6 +6,8 @@ MorSTORM processes single-molecule localization microscopy data through TIFF loc
 
 Each stage has an **Advanced…** button for the selected algorithm. The panels show units, current values, audit defaults, and fixed settings. Import, save, and restore controls let both variants use the same parameter preset. [Desktop setup and presets](docs/INSTALL.md#start-the-desktop-workspace)
 
+ThunderSTORM now uses native method dropdowns with matching parameter controls. **Skip first frames** beside **Scope** excludes a chosen acquisition prefix before localization and camera-reference estimation. A/B presets retain this setting, and exported localization and drift tables retain original frame numbers. [ThunderSTORM menus and frame selection](docs/THUNDERSTORM_CONTROLS.md)
+
 Use **Crop by percentage…** for raw TIFF inputs, or **Import localizations…** to reconstruct a CSV or HDF5 localization table with ThunderSTORM. The **Post-fitting** stage provides native ThunderSTORM quality and density filtering, duplicate removal, and merging. It also supports Picasso quality filters and native Link. The workspace saves the Fiji path and can save the last run’s parameter preset after completion. [Desktop controls](docs/INSTALL.md#start-the-desktop-workspace)
 
 ![English MorSTORM desktop workspace](docs/images/workspace-en.png)

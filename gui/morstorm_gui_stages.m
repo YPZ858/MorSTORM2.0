@@ -39,8 +39,15 @@ for k = 1:numel(cfg.modules)
         loaded = true;
     end
     if strcmp(module, 'drift')
-        [curve, result.drift] = morstorm.estimate_drift(t, cfg.drift);
-        t{:,axes} = double(t{:,axes}) - curve(t.frame,:);
+        frameOffset = 0;
+        if isfield(cfg,'raw_skip_frames') && cfg.raw_skip_frames > 0
+            frameOffset = min(t.frame)-1;
+        end
+        driftTable = t;
+        driftTable.frame = driftTable.frame-frameOffset;
+        [curve, result.drift] = morstorm.estimate_drift(driftTable, cfg.drift);
+        result.drift.original_frame_origin_1based = frameOffset+1;
+        t{:,axes} = double(t{:,axes}) - curve(driftTable.frame,:);
         writetable(t, fullfile(folder,'corrected.csv'));
         thunder = t(:,[{'frame'},axes]);
         thunder.Properties.VariableNames = [{'frame'},cellfun(@(a)[a(1),' [nm]'],axes,'UniformOutput',false)];
@@ -53,7 +60,7 @@ for k = 1:numel(cfg.modules)
             inp = struct('path',fullfile(folder,'corrected.csv'),'format','csv', ...
                 'pixel_size_nm',cfg.drift.pixel_size_nm);
         end
-        drift = array2table([(1:size(curve,1))',curve], 'VariableNames',[{'frame'},strcat('d',axes)]);
+        drift = array2table([(1:size(curve,1))'+frameOffset,curve], 'VariableNames',[{'frame'},strcat('d',axes)]);
         writetable(drift,fullfile(folder,'drift.csv'));
     elseif strcmp(module, 'morphology')
         [image, rendering] = morstorm.render(t,cfg.render);
