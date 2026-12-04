@@ -356,7 +356,9 @@ def check_dependencies(job):
 
     if 'morphology' in job.modules:
         fiji_check(cfg['morphology'],True)
-    cleanup = {'pre_drift_postfit','postfit'}.intersection(job.modules)
+    from table_stages import cleanup_is_noop
+    cleanup = {stage for stage in ('pre_drift_postfit','postfit')
+               if stage in job.modules and not cleanup_is_noop(cfg,stage)}
     if 'reconstruct' in job.modules or (cleanup and cfg['parameter_preset']=='ThunderSTORM'):
         fiji_check(cfg['morphology'], False)
     if cleanup and cfg['parameter_preset']=='Picasso' and job.engine!='A MATLAB':
@@ -467,8 +469,11 @@ def command(job, config_path):
     env['PYTHONPATH'] = os.pathsep.join(filter(None,(str(project/'python'),env.get('PYTHONPATH'))))
     if job.engine=='B Python':
         env['MORSTORM_B_LOCAL_PROVIDERS'] = job.config['local_b_provider_dir']
+    from table_stages import cleanup_is_noop
+    native_ts_cleanup = any(stage in job.modules and not cleanup_is_noop(job.config,stage)
+                            for stage in ('pre_drift_postfit','postfit'))
     if ('reconstruct' in job.modules or
-        any(stage in job.modules for stage in ('localize', 'pre_drift_postfit', 'postfit')) and job.config['parameter_preset']=='ThunderSTORM'):
+        ('localize' in job.modules or native_ts_cleanup) and job.config['parameter_preset']=='ThunderSTORM'):
         env.setdefault('JAVA_TOOL_OPTIONS','-Xmx10g')
     gui = Path(__file__).resolve().parent
     if job.engine=='A MATLAB':

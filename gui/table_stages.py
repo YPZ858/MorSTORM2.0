@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -14,6 +15,83 @@ import numpy as np
 
 def stage_prefix(stage):
     return {'pre_drift_postfit': 'pre-drift', 'postfit': 'postfit', 'reconstruct': 'reconstruct'}[stage]
+
+
+def cleanup_is_noop(config, stage):
+    """Whether the selected cleanup group has no enabled operations.
+
+    Blank formula only disables the formula operation. Numeric zero remains an
+    active Picasso bound, and meaningful ThunderSTORM expressions are untouched.
+    """
+    if stage not in ('pre_drift_postfit', 'postfit'):
+        raise ValueError(f'Unsupported cleanup stage: {stage}')
+    settings = config.get(stage, {})
+    if config['parameter_preset'] == 'Picasso':
+        return (not settings.get('link', False)
+                and settings.get('min_photons') is None
+                and settings.get('max_precision_nm') is None)
+    formula = settings.get('formula')
+    if formula is not None and not isinstance(formula, str):
+        raise ValueError('ThunderSTORM filter expression must be text or blank.')
+    has_formula = bool(formula and formula.strip())
+    return not (has_formula or any(settings.get(key, False) for key in ('duplicates', 'density', 'merge')))
+
+
+def _passthrough(pipeline, source, config, output, prefix):
+    """Retain the complete table and sidecar when cleanup is optional and empty."""
+    path = Path(source['path'])
+    picasso_input = config['parameter_preset'] == 'Picasso'
+    allowed = ('.h5', '.hdf5') if picasso_input else ('.csv',)
+    if path.suffix.lower() not in allowed:
+        kind = 'Picasso HDF5' if picasso_input else 'ThunderSTORM CSV'
+        raise ValueError(f'{kind} cleanup requires a matching localization table.')
+    sidecar = path.with_suffix('.yaml') if picasso_input else None
+    if sidecar is not None and not sidecar.is_file():
+        raise ValueError('Picasso post-fitting requires a Picasso HDF5 table with its matching YAML file.')
+    count = len(pipeline.read_localizations(str(path), source).table)
+    target = output / (prefix + ('.hdf5' if picasso_input else '.csv'))
+    if path.resolve() != target.resolve():
+        shutil.copyfile(path, target)
+    if sidecar is not None:
+        destination = target.with_suffix('.yaml')
+        if sidecar.resolve() != destination.resolve():
+            shutil.copyfile(sidecar, destination)
+    with (output/f'{prefix}-processing.log').open('a', encoding='utf-8') as handle:
+        handle.write('No operations enabled; input copied unchanged (including any YAML sidecar).\n')
+    return {**source, 'path': str(target)}, {
+        'output': target.name, 'input_rows': count, 'output_rows': count,
+        'operations': [], 'status': 'no_op', 'passthrough': True,
+        'reason': 'No cleanup operations enabled'}
+
+
+def _native_error(log_path):
+    """Read a bounded diagnostic prefix, without treating stack frames as errors."""
+    try:
+        with log_path.open('rb') as handle:
+            text = handle.read(65536).decode('utf-8', errors='replace')
+    except OSError:
+        return None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(('at ', '...', 'Picked up ')):
+            continue
+        if re.search(r'(?:^|\s)(?:[\w$]+\.)*[\w$]*(?:Exception|Error)\s*(?::|$)|'
+                     r'(?:semantic|syntax) error:|^error[:\s]', line, re.I):
+            return line[:1000]
+    return None
+
+
+def _failure(prefix, message, log_path, operations, *, inspect_log=True):
+    parts = [f'{prefix}: ThunderSTORM {message}.']
+    for operation in operations:
+        if operation.startswith('action=filter formula=[') and operation.endswith(']'):
+            formula = operation[len('action=filter formula=['):-1]
+            parts.append(f'Filter expression: {formula!r}.')
+    native = _native_error(log_path) if inspect_log else None
+    if native:
+        parts.append(f'Native error: {native}')
+    parts.append(f'See {log_path.name}.')
+    return RuntimeError(' '.join(parts))
 
 
 def thunderstorm(pipeline, source, config, output, operations=(), reconstruction=False, prefix='postfit'):
@@ -26,6 +104,9 @@ def thunderstorm(pipeline, source, config, output, operations=(), reconstruction
     supported = re.compile(r'^(id|frame|[xyz]|sigma[12]?|intensity|uncertainty(?:_z)?|offset|bkgstd|chi2|detections)(?: \[[^\]]+\])?$')
     needed = {'id', 'frame', 'x [nm]', 'y [nm]', 'z [nm]'}
     columns = [name for name in table if name in needed or (not reconstruction and supported.fullmatch(name))]
+    diagnostic_prefix = 'reconstruct' if reconstruction else prefix
+    with (output/f'{diagnostic_prefix}-processing.log').open('a', encoding='utf-8') as handle:
+        handle.write('Imported ThunderSTORM columns: '+json.dumps(columns, ensure_ascii=False)+'\n')
     labels = {name.split(' [')[0] for name in columns}
     merging = any(op.startswith('action=merge ') for op in operations)
     if merging and 'uncertainty' in labels:
@@ -85,13 +166,16 @@ def thunderstorm(pipeline, source, config, output, operations=(), reconstruction
             subprocess.run([java, '-Djava.awt.headless=false', '-Dfile.encoding=UTF-8', f'-Dplugins.dir={fiji}',
                             '-cp', cp, 'MorstormThunderstorm', '--base64', *encoded], check=True,
                            stdout=log, stderr=subprocess.STDOUT, timeout=3600)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        raise RuntimeError(f'ThunderSTORM table operation failed; see {log_path.name}.') from error
+    except subprocess.TimeoutExpired as error:
+        raise _failure(diagnostic_prefix, f'table operation timed out after {error.timeout} seconds',
+                       log_path, operations, inspect_log=False) from error
+    except subprocess.CalledProcessError as error:
+        raise _failure(diagnostic_prefix, 'table operation failed', log_path, operations) from error
     target = image if reconstruction else exported
     marker = settings.with_suffix('.txt.done')
     finished = marker.is_file() and marker.read_text(encoding='utf-8') == 'complete'
     if not finished or not target.is_file() or not target.stat().st_size:
-        raise RuntimeError(f'ThunderSTORM did not write {target.name}; see {log_path.name}.')
+        raise _failure(diagnostic_prefix, f'did not complete the expected output {target.name}', log_path, operations)
     if reconstruction:
         linked = locs.table.copy()
         # Pixel indices refer to the reconstruction grid, before ASH smoothing.
@@ -173,7 +257,7 @@ def run(pipeline, stage, source, config, output):
     (output/f'{prefix}-source.json').write_text(json.dumps(source,indent=2)+'\n',encoding='utf-8')
     (output/f'{prefix}-settings.json').write_text(json.dumps(p,indent=2)+'\n',encoding='utf-8')
     log = output/f'{prefix}-processing.log'
-    log.write_text(f'Starting {stage}\n',encoding='utf-8')
+    log.write_text(f'Starting {stage}\nSettings: '+json.dumps(p,ensure_ascii=False,sort_keys=True)+'\n',encoding='utf-8')
     try:
         updated, metadata = _postfit(pipeline, source, config, output, stage, prefix)
     except Exception as error:
@@ -188,6 +272,8 @@ def run(pipeline, stage, source, config, output):
 
 
 def _postfit(pipeline, source, config, output, section, prefix):
+    if cleanup_is_noop(config, section):
+        return _passthrough(pipeline, source, config, output, prefix)
     if config['parameter_preset'] == 'Picasso':
         return picasso(pipeline, source, config, output, section=section, prefix=prefix)
     p = {'formula':'', 'duplicates':False, 'duplicate_nm':30,
@@ -195,7 +281,7 @@ def _postfit(pipeline, source, config, output, section, prefix):
          'merge':False, 'merge_nm':20, 'dark_frames':1, 'max_frames':0, 'z_weight':.1,
          **config.get(section, {})}
     operations = []
-    if p['formula']:
+    if p['formula'] and (not isinstance(p['formula'], str) or p['formula'].strip()):
         formula = p['formula']
         if any(char in formula for char in '[]\r\n'):
             raise ValueError('A ThunderSTORM filter expression cannot contain brackets or newlines.')
@@ -207,6 +293,8 @@ def _postfit(pipeline, source, config, output, section, prefix):
     if p['merge']:
         operations.append(f'action=merge dist={p["merge_nm"]:.17g} offframes={p["dark_frames"]} '
                           f'framespermolecule={p["max_frames"]} zcoordweight={p["z_weight"]:.17g}')
+    with (output/f'{prefix}-processing.log').open('a', encoding='utf-8') as handle:
+        handle.write('Native operations: '+json.dumps(operations,ensure_ascii=False)+'\n')
     return thunderstorm(pipeline, source, config, output, operations, prefix=prefix)
 
 

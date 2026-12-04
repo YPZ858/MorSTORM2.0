@@ -214,6 +214,25 @@ FIXED.update({
     'Picasso pre-drift':('Photon and precision filters and native Picasso Link before drift. Settings are independent of the post-drift group.',
                          '漂移前使用光子数、定位精度过滤及原版 Picasso Link。参数与漂移后组独立。')})
 
+THUNDERSTORM_FILTER_HELP = (
+    'Filter expression is a per-localization table expression, not a number alone. '
+    'Example: intensity>0. Combine comparisons with & or |. Use column names without unit suffixes; '
+    'bounds use the imported table units. This is a syntax example, not a recommended scientific cutoff. '
+    'Leave blank to skip the formula filter.',
+    '质量过滤表达式须针对每个定位点计算，不能只填一个数字。语法示例：intensity>0；'
+    '多个比较条件用 & 或 | 连接。列名不带单位后缀，阈值使用导入表的单位。'
+    '此示例仅说明写法，不代表推荐的科学阈值。留空表示跳过表达式过滤。',
+)
+for panel in ('ThunderSTORM pre-drift', 'ThunderSTORM postfit'):
+    FIXED[panel] = tuple(f'{note}\n{help_text}' for note, help_text in zip(FIXED[panel], THUNDERSTORM_FILTER_HELP))
+
+CLEANUP_EMPTY_HELP = (
+    'If no operations are enabled, this group passes the input through unchanged.',
+    '所有操作均未启用时，本组将原样传递输入数据。',
+)
+for panel in ('ThunderSTORM pre-drift','ThunderSTORM postfit','Picasso pre-drift','Picasso postfit'):
+    FIXED[panel] = tuple(f'{note}\n{help_text}' for note, help_text in zip(FIXED[panel], CLEANUP_EMPTY_HELP))
+
 MACRO_TOKEN = re.compile(r'([\w.-]+)(?:=(?:\[([^\[\]\r\n]*)\]|([^\s\[\]]+)))?(?=\s|$)')
 
 

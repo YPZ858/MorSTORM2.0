@@ -36,6 +36,12 @@ Camera-reference estimation uses the same initial-frame exclusion and the curren
 
 **Pre-drift cleanup** runs before drift correction, and **Post-drift refinement** runs after it. Each has its own **Advanced…** panel, with independent ThunderSTORM quality expressions, duplicate removal, density filters, and merge settings. For Picasso, each panel provides photon and XY-precision bounds and native Link. The panels share the selected localization backend, or **Table backend** when fitting is off. Both stages are optional and off by default. Existing `postfit` presets retain their post-drift position; the new `pre_drift_postfit` section is separate. Cleanup can also run alone on an imported table.
 
+**Filter expression** is a native ThunderSTORM table expression. For example, `intensity>0` compares every localization's intensity with zero; a number alone, such as `2000`, returns one scalar and the native filter refuses it. The example explains syntax and does not prescribe a scientific cutoff. Use column names without unit suffixes and thresholds in the imported table's units. Combine comparisons with single `&` or `|`; leave the field blank to skip formula filtering. The selected expression is saved in `pre-drift-settings.json` or `postfit-settings.json` and logged with the native error when processing fails.
+
+A blank formula leaves any enabled duplicate removal, density filter or merge operation active. If every operation in a cleanup group is disabled, the group passes the input through unchanged and records `no_op` in its statistics. CSV bytes, or Picasso HDF5 and YAML bytes, are preserved in the group's separate output files. Run proceeds without reopening Advanced parameters, and no native Fiji/Picasso cleanup dependency is needed for this pass-through step. The fitting-quality check still runs before drift.
+
+If fitting succeeded and cleanup failed, reuse the retained `localized.csv` as the input: disable **Fit TIFF movie**, select that CSV, and enable the desired cleanup, drift and morphology stages. This avoids fitting the movie again. Correct the formula before retrying; a syntax example alone does not establish that the table is suitable for drift.
+
 Before drift, a numerical-validity check requires fitted intensity, width, and uncertainty fields to be finite and positive when present. Invalid rows fail the file with diagnostic counts in `fitting-quality.json`; they are not automatically discarded. Coordinate-only tables remain supported. Configure a quality filter explicitly to remove invalid fits, or skip a confirmed bad acquisition prefix. The pre-drift and post-drift result prefixes are `pre-drift` and `postfit`; each stage saves settings, a processing log, and row-count statistics.
 
 B MeanShift now reports pair preparation, iterations, precision, and solving while reducing temporary allocations without changing its numerical results. **Per-file timeout (min)** beside elapsed timing defaults to `0` (off). A timed-out file retains available artifacts and folder processing always continues. The per-file budget covers preflight, crop, and worker execution, with checkpoint-based response for blocked parent OS I/O.
@@ -49,6 +55,12 @@ The adjacent **Continue after errors** checkbox defaults to off. Ordinary failur
 在 **处理范围** 旁填写 **跳过开头帧数**。`0` 表示全部保留，`6` 表示从原始第 7 帧开始。单文件及文件夹模式均支持，A/B 使用同一预设。可与按比例裁剪同时使用。结果目录记录保留范围和帧映射，原始 TIFF 保留；定位表和漂移表输出原始帧号。漂移算法内部使用重新编号的时间轴，结果会映射回原帧号。相机参数预估也使用相同的跳帧范围。
 
 **漂移前清理** 与 **漂移后精修** 各有独立的 **高级参数…** 面板，分别在漂移前、后运行，也可以单独处理导入表。ThunderSTORM 提供质量表达式、同帧去重、密度过滤和合并；Picasso 提供光子数、XY 定位精度过滤及原版 Link。两个阶段默认关闭，旧预设的 `postfit` 保留漂移后含义；漂移前设置保存在独立的 `pre_drift_postfit` 中。两个阶段分别输出 `pre-drift` 和 `postfit` 前缀的文件、设置、处理日志及行数统计。
+
+**质量过滤表达式** 使用原版 ThunderSTORM 的表格表达式。例如 `intensity>0` 是逐点比较；只填 `2000` 得到一个数值，原版过滤器会拒绝。示例仅说明语法，不是推荐的科学阈值。列名不写单位后缀，阈值使用导入表的单位；多个条件用单个 `&` 或 `|` 连接。留空表示跳过表达式过滤。实际表达式保存在 `pre-drift-settings.json` 或 `postfit-settings.json`，处理失败时日志会显示表达式及原版错误摘要。
+
+表达式留空时，已启用的去重、密度过滤和合并仍照常执行。如果整组操作都未启用，本组会原样传递输入，在独立结果文件中逐字节保留 CSV，或保留 Picasso HDF5 及 YAML，并记录 `no_op`。点击运行会直接继续，不再反复要求设置参数；此时本组无需调用 Fiji 或 Picasso。漂移前的拟合质量检查仍然有效。
+
+若定位已完成而清理失败，可取消 **定位 TIFF 堆栈**，改选保留的 `localized.csv`，启用所需的清理、漂移及形态分析步骤，再修正表达式重试，无需重新定位整段 TIFF。
 
 漂移前检查已有的拟合强度、宽度和定位不确定度字段，要求有限且大于零。异常定位会使文件失败，并在 `fitting-quality.json` 记录计数，不会自动删除。无质量字段的纯坐标表仍可使用。需要删除异常定位时，请显式配置漂移前质量过滤，或排除已确认异常的开头帧。B 版 MeanShift 在保持数值结果的同时减少临时分配，并报告配对、迭代、精度和求解进度。
 

@@ -27,7 +27,7 @@ ZH = {
     'Cleaning before drift':'正在进行漂移前清理', 'Refining after drift':'正在进行漂移后精修',
     '{backend} pre-drift cleanup parameters':'{backend} 漂移前清理参数',
     '{backend} post-drift refinement parameters':'{backend} 漂移后精修参数',
-    'Enable at least one operation in {group} → Advanced…':'请在“{group} → 高级参数…”中启用至少一项操作。',
+    '{group}: no operations enabled; localizations pass through unchanged.':'{group}：未启用操作，原样保留定位数据。',
     'Skip first frames':'跳过开头帧数',
     'Native default':'原版默认值',
     'Skip first {count} frames; keep original frame numbers.':'跳过开头 {count} 帧；保留原始帧号。',
@@ -86,7 +86,6 @@ ZH = {
     'Save last parameters?':'保存本次参数？',
     'Save this run’s settings as the last-used preset?':'将本次运行的参数自动保存为「上次参数」？',
     'Load last parameters':'载入上次参数', 'Last parameters saved.':'已保存上次参数。',
-    'Enable at least one operation in Post-fitting → Advanced…':'请在「定位后处理 → 高级参数…」中启用至少一项操作。',
     'Crop by percentage…':'按比例裁剪…', 'Crop active…':'已设裁剪…', 'Crop TIFF input':'裁剪 TIFF 输入',
     'Full image':'整图', 'Centered {percent}%':'居中 {percent}%',
     'Left':'左边界', 'Top':'上边界', 'Right':'右边界', 'Bottom':'下边界',
@@ -456,6 +455,13 @@ class Workspace:
         lines=[self.t('Algorithm parameters are shared by A and B.'),self.t('Confirm camera calibration and segmentation for new data.')]
         if self.profile and self.profile.config.get('camera_reference'):
             lines.append('offset / photons2adu 预估 · 噪声等效计数' if self.lang=='zh' else 'Estimated offset / photons2adu · noise-equivalent counts')
+        if self.profile and (prefit or postfit):
+            from table_stages import cleanup_is_noop
+            cleanup_config={**self.profile.config,'parameter_preset':backend}
+            for stage in ('pre_drift_postfit','postfit'):
+                if stage in chosen and cleanup_is_noop(cleanup_config,stage):
+                    lines.append(self.t('{group}: no operations enabled; localizations pass through unchanged.',
+                                        group=self.t(WORKFLOW_LABELS[stage])))
         if self.profile and drift:
             if self.profile.method=='meanshift':
                 p=parameters.values(self.profile.config,'meanshift')
@@ -833,18 +839,6 @@ class Workspace:
             return
         if not self.persist_fiji(report=True) or self.profile is None:
             return
-        for cleanup,panel in (('pre_drift_postfit','pre-drift'),('postfit','postfit')):
-            if cleanup not in self.selected():
-                continue
-            settings = self.profile.config[cleanup]
-            enabled = ('formula', 'duplicates', 'density', 'merge') if self.profile.backend=='ThunderSTORM' else ('link',)
-            filters = ('min_photons', 'max_precision_nm') if self.profile.backend=='Picasso' else ()
-            if not any(settings[key] for key in enabled) and not any(settings[key] is not None for key in filters):
-                self.phase.set(self.t('Check settings'))
-                group=self.t('Pre-drift cleanup' if cleanup=='pre_drift_postfit' else 'Post-drift refinement')
-                self.detail.set(self.t('Enable at least one operation in {group} → Advanced…',group=group))
-                self.edit_parameters(f'{self.profile.backend} {panel}')
-                return
         try:
             engine='B Python' if self.version.get()=='B' else f'A {self.a_entry.get()}'
             self.job=runner.make_job(self.profile,engine,self.source.get(),self.folder_mode(),self.selected(),self.output.get(),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixes the desktop Run loop for empty cleanup groups. Blank formulas skip only formula filtering; groups with no enabled operations preserve the input and report `no_op` without requiring native cleanup plugins.
+- Adds bilingual ThunderSTORM cleanup formula guidance and includes the selected expression and native error summary in table-stage diagnostics.
 - Adds independent, optional **Pre-drift cleanup** (`pre_drift_postfit`) and **Post-drift refinement** (`postfit`) panels for ThunderSTORM and Picasso. Both default to off; existing `postfit` presets retain their post-drift meaning.
 - Checks available fitting intensity, width, and uncertainty fields immediately before drift. Invalid values fail the file with `fitting-quality.json` diagnostics instead of silently removing rows; coordinate-only tables remain supported.
 - Reduces B MeanShift temporary allocations while preserving pair order, numerical reductions, and stopping rules. Adds pair preparation, iteration, precision, and solver progress to the desktop workspace.
