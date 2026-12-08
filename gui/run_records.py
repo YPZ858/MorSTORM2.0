@@ -53,6 +53,7 @@ def save_parameters(folder, config):
                        ('Skip first frames / 跳过开头帧数', config.get('raw_skip_frames', 0)),
                        ('Per-file timeout (min; 0 = off) / 每文件超时（分钟；0 = 关闭）', config.get('file_timeout_minutes', 0)),
                        ('Continue after errors / 报错后跳过并继续', config.get('continue_on_error', False)),
+                       ('Skip completed files in folders / 文件夹跳过已完成文件', config.get('folder_skip_completed', True)),
                        ('Crop percent / 裁剪比例', config.get('raw_crop')),
                        ('Applied input preparation / 实际输入预处理', config.get('crop_applied'))):
         lines.append(f'| {key} | {cell(value)} |')

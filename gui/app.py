@@ -57,6 +57,14 @@ ZH = {
     '{ok} completed · {bad} failed':'{ok} 个完成 · {bad} 个失败',
     'Per-file timeout (min)':'每文件超时（分钟）', '0 = off':'0 = 关闭',
     'Continue after errors':'报错后跳过并继续', 'Stopped on error':'遇到错误，已停止',
+    'Skip completed files (folder)':'跳过已完成文件（文件夹）',
+    'Checking saved results':'正在检查历史结果',
+    'Skipped completed file':'已跳过完成文件',
+    'Reused completed results: {path}':'已复用完成结果：{path}',
+    'Verifying saved input checksum: {name} ({gib:.2f} GiB); analysis is not being repeated.':'正在验证历史输入校验和：{name}（{gib:.2f} GiB）；此时没有重新分析。',
+    '{ok} completed · {skipped} reused · {bad} failed · {timeouts} timed out':'{ok} 个新完成 · {skipped} 个复用 · {bad} 个失败 · {timeouts} 个超时',
+    '{ok} completed · {skipped} reused · {bad} failed · {timeouts} timed out · {pending} unstarted':'{ok} 个新完成 · {skipped} 个复用 · {bad} 个失败 · {timeouts} 个超时 · {pending} 个未开始',
+    '{ok} completed · {skipped} reused · {bad} failed · {timeouts} timed out · {pending} stopped or unstarted':'{ok} 个新完成 · {skipped} 个复用 · {bad} 个失败 · {timeouts} 个超时 · {pending} 个中止或未开始',
     '{ok} completed · {bad} failed · {timeouts} timed out · {pending} unstarted':'{ok} 个完成 · {bad} 个失败 · {timeouts} 个超时 · {pending} 个未开始',
     'Current file · {time} elapsed':'当前文件 · 用时 {time}',
     'Timed out; skipped':'已超时，跳过此文件',
@@ -98,7 +106,7 @@ ZH = {
     'Cropped {frames:,} frames to {width} × {height} px · original XY origin ({left}, {top}) px':'已裁剪 {frames:,} 帧至 {width} × {height} 像素 · 原图 XY 起点 ({left}, {top}) 像素',
     '{ok} completed · {bad} failed · {pending} stopped or unstarted':'{ok} 个完成 · {bad} 个失败 · {pending} 个中止或未开始',
 }
-STAGE_TEXT = {'crop':'Preparing TIFF input','localize':'Localization','pre_drift_postfit':'Cleaning before drift',
+STAGE_TEXT = {'resume':'Checking saved results','crop':'Preparing TIFF input','localize':'Localization','pre_drift_postfit':'Cleaning before drift',
               'drift':'Drift correction','postfit':'Refining after drift',
               'reconstruct':'Reconstruction','morphology':'Morphology'}
 WORKFLOW_LABELS = dict(zip(runner.MODULES,('Fit TIFF movie','Pre-drift cleanup','Correct drift','Post-drift refinement',
@@ -134,6 +142,8 @@ class Workspace:
         self.file_time_text = tk.StringVar()
         self.file_timeout = tk.StringVar(value='0')
         self.continue_errors = tk.BooleanVar(value=False)
+        self.skip_completed = tk.BooleanVar(value=True)
+        self.reused_current = False
         self.file_started = None
         self.queue = Queue()
         self.running = False
@@ -345,6 +355,9 @@ class Workspace:
         self.continue_errors_check=ttk.Checkbutton(timing,text=self.t('Continue after errors'),variable=self.continue_errors)
         self.continue_errors_check.grid(row=3,column=0,columnspan=3,sticky='w',pady=(3,0))
         self.controls.append(self.continue_errors_check)
+        self.skip_completed_check=ttk.Checkbutton(timing,text=self.t('Skip completed files (folder)'),variable=self.skip_completed)
+        self.skip_completed_check.grid(row=4,column=0,columnspan=3,sticky='w',pady=(3,0))
+        self.controls.append(self.skip_completed_check)
         self.label(right,'Execution log').grid(row=5,column=0,sticky='w',pady=(1,4))
         frame=ttk.Frame(right); frame.grid(row=6,column=0,sticky='nsew'); frame.columnconfigure(0,weight=1); frame.rowconfigure(0,weight=1)
         self.log=tk.Text(frame,width=32,height=12,bg='#f7fafc',fg=INK,font=('Consolas',9),bd=0,padx=7,pady=7,wrap='word',state='disabled')
@@ -405,6 +418,7 @@ class Workspace:
                                               deepcopy(self.profile.config))
             self.profile.config['file_timeout_minutes']=runner.file_timeout_minutes({'file_timeout_minutes':self.file_timeout.get()})
             self.profile.config['continue_on_error']=self.continue_errors.get()
+            self.profile.config['folder_skip_completed']=self.skip_completed.get()
             panels=(self.profile.method,'morphology',f'{backend} pre-drift',f'{backend} postfit','reconstruction')
             if raw:
                 panels=(backend,*panels)
@@ -449,6 +463,7 @@ class Workspace:
                           (self.drift_button,drift and ready),(self.morph_button,morph and ready),
                           (self.prefit_button,prefit and ready),(self.postfit_button,postfit and ready),(self.reconstruct_button,reconstruct and ready),
                           (self.last_button,self.last_preset.is_file()),
+                          (self.skip_completed_check,self.folder_mode()),
                           (self.render_entry,morph),(self.start_button,bool(chosen) and ready),(self.save_button,bool(chosen) and ready)):
             widget.state(['!disabled'] if on else ['disabled'])
         self.update_hint()
@@ -780,6 +795,7 @@ class Workspace:
         self.skip_frames.set('0')
         self.file_timeout.set('0')
         self.continue_errors.set(False)
+        self.skip_completed.set(True)
         self.camera_reference = None
         self.sync(reset=True)
         self.detail.set(self.t('Audit parameters restored.'))
@@ -807,6 +823,7 @@ class Workspace:
         self.skip_frames.set(str(profile.config.get('raw_skip_frames',0)))
         self.file_timeout.set(parameters.display(profile.config.get('file_timeout_minutes',0)))
         self.continue_errors.set(profile.config.get('continue_on_error',False))
+        self.skip_completed.set(profile.config.get('folder_skip_completed',True))
         self.camera_reference = profile.config.get('camera_reference')
         self.sync(reset=True)
         self.pixel.set(parameters.display(profile.config['input']['pixel_size_nm']))
@@ -867,7 +884,7 @@ class Workspace:
         self.log.see('end'); self.log.configure(state='disabled')
 
     def tail(self):
-        if self.current is None:
+        if self.current is None or self.reused_current:
             return
         files=[self.current/n for n in ('localization.log','localized.thunderstorm.log','morpholibj.log',
                                        'pre-drift-settings.log','postfit-settings.log','reconstruction-settings.log',
@@ -889,6 +906,7 @@ class Workspace:
             self.update_elapsed()
         elif event=='file':
             index,total,name,self.current=value
+            self.reused_current=False
             self.file_started=monotonic()
             self.phase.set(self.t('Checking file')); self.detail.set(self.t('File {index}/{total} · {name}',index=index,total=total,name=name))
             self.append(f'\n[{index}/{total}] {name}\n'); self.open_file.state(['!disabled'])
@@ -909,6 +927,15 @@ class Workspace:
                                frames=value['frames'], width=width, height=height, left=left, top=top)+'\n')
         elif event=='stage' and not self.cancel.is_set():
             self.phase.set(self.t(STAGE_TEXT[value]))
+        elif event=='reuse':
+            self.current=Path(value['output'])
+            self.reused_current=True
+            self.phase.set(self.t('Skipped completed file'))
+            self.detail.set(self.t('Reused completed results: {path}',path=self.current))
+            self.append(self.t('Reused completed results: {path}',path=self.current)+'\n')
+        elif event=='resume_hash':
+            self.append(self.t('Verifying saved input checksum: {name} ({gib:.2f} GiB); analysis is not being repeated.',
+                               name=Path(value['source']).name,gib=value['bytes']/1024**3)+'\n')
         elif event=='progress' and not self.cancel.is_set():
             from drift_progress import describe
             self.detail.set(describe(value,self.lang))
@@ -929,6 +956,8 @@ class Workspace:
                 self.append(f'{self.t("Timed out; skipped")} · {value.get("error", "")}\n')
             elif value['status']=='failed':
                 self.append(f'{self.t("Failed")} · {value["error"]}\n')
+            elif value['status']=='skipped_complete':
+                self.append(self.t('Skipped completed file')+'\n')
             else:
                 self.append(self.t('{n:,} localizations',n=value['localizations'])+'\n')
         elif event in ('complete','error'):
@@ -942,18 +971,18 @@ class Workspace:
                 self.phase.set(self.t('Failed')); self.detail.set(str(value)[:240]); self.append(str(value)+'\n')
             elif value['status']=='cancelled':
                 self.phase.set(self.t('Cancelled'))
-                self.detail.set(self.t('{ok} completed · {bad} failed · {timeouts} timed out · {pending} stopped or unstarted',
-                                       ok=value['completed'],bad=value['failed'],timeouts=value.get('timed_out',0),pending=value['cancelled']+value['unstarted']))
+                self.detail.set(self.t('{ok} completed · {skipped} reused · {bad} failed · {timeouts} timed out · {pending} stopped or unstarted',
+                                       ok=value['completed'],skipped=value.get('skipped',0),bad=value['failed'],timeouts=value.get('timed_out',0),pending=value['cancelled']+value['unstarted']))
             else:
                 status = ('Stopped on error' if value['status']=='stopped_on_error' else
                           'Complete' if not (value['failed'] or value.get('timed_out',0)) else 'Completed with failures')
                 self.phase.set(self.t(status))
                 if value.get('unstarted',0):
-                    self.detail.set(self.t('{ok} completed · {bad} failed · {timeouts} timed out · {pending} unstarted',
-                                           ok=value['completed'],bad=value['failed'],timeouts=value.get('timed_out',0),pending=value['unstarted']))
+                    self.detail.set(self.t('{ok} completed · {skipped} reused · {bad} failed · {timeouts} timed out · {pending} unstarted',
+                                           ok=value['completed'],skipped=value.get('skipped',0),bad=value['failed'],timeouts=value.get('timed_out',0),pending=value['unstarted']))
                 else:
-                    self.detail.set(self.t('{ok} completed · {bad} failed · {timeouts} timed out',ok=value['completed'],bad=value['failed'],timeouts=value.get('timed_out',0)))
-                if value['completed'] and not self.exit_pending and messagebox.askyesno(self.t('Save last parameters?'),
+                    self.detail.set(self.t('{ok} completed · {skipped} reused · {bad} failed · {timeouts} timed out',ok=value['completed'],skipped=value.get('skipped',0),bad=value['failed'],timeouts=value.get('timed_out',0)))
+                if (value['completed'] or value.get('skipped',0)) and not self.exit_pending and messagebox.askyesno(self.t('Save last parameters?'),
                         self.t('Save this run’s settings as the last-used preset?'),parent=self.root):
                     try:
                         self.last_preset.parent.mkdir(parents=True,exist_ok=True)

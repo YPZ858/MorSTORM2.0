@@ -360,8 +360,10 @@ class PerFileTimeout(unittest.TestCase):
                     # termination without relying on machine startup speed.
                     clock.advance(2)
 
+            # The child tests process lifetime and emits no microscopy artifacts.
             with patch.object(runner, 'check_dependencies'), patch('run_records.save_parameters'), \
                     patch.object(runner, 'inspect_input', return_value=1), \
+                    patch('result_artifacts.completion_record', return_value={}), \
                     patch.object(runner, 'command', side_effect=command), patch.object(runner, 'monotonic', clock):
                 runner.run(job, notify, cancel)
             self.assertEqual(events[-1][0], 'complete', events)

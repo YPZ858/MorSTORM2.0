@@ -66,6 +66,28 @@ Use **Advanced…** beside an enabled stage to open the panel for the selected a
 
 For a local Fiji test using the synthetic CSV, select B and MeanShift, uncheck localization, select `MorSTORM-B/examples/demo_thunderstorm.csv`, set the camera pixel to `160` and the MeanShift time bins to `8`. Morphology uses Fiji if selected. Each run writes a fresh result directory under the chosen parent.
 
+## Resume folder processing
+
+**Skip completed files (folder)** is on by default beside the elapsed-time and timeout controls. It is saved as `folder_skip_completed` in the shared A/B preset. Single-file mode always processes the selected file as a new run.
+
+To continue a folder task after stopping or restarting the workspace:
+
+1. Select the same input folder and the same **Output parent** used previously. The workspace searches earlier batch folders directly under that parent.
+2. Keep the intended engine, stages and scientific settings. Only files with a successful completion record, matching input identity and settings, and valid required outputs are reused. Camera/localization settings, crop, excluded initial frames, drift method and parameters, selected measurements, or stage changes cause a fresh calculation when they affect the workflow. Changing the timeout or **Continue after errors** alone does not invalidate completed results.
+3. Run with **Skip completed files (folder)** enabled. Successful matches are recorded as `skipped_complete` with `reused_from` pointing to the original result folder. **Open file result** opens that folder. Failed, timed-out, cancelled, interrupted and unstarted files run again from the beginning of that file. Enable **Continue after errors** too if a recurring failed file should not stop the remaining work.
+
+Each attempt creates its own batch folder and report. Completed and reused counts are separate. Reuse keeps the original tables/images in place and writes a reference rather than copying large results; retain those original result folders. Turn the checkbox off to force recalculation of every input. This is file-level resume; a partially finished localization or drift algorithm is not resumed from an internal checkpoint.
+
+New successful runs store input identity and a hashed inventory of required result tables, images and reports. Unchanged file statistics allow fast reuse checks; changed timestamps can be checked against the saved content hashes. Eligible earlier TIFF/CSV runs without the new identity record can still be reused after verifying their existing full input checksum, so the first resume may need to read each large input once. Later reuse records cache the verified identity. Older HDF5 runs without evidence for the matching YAML are recomputed. Legacy outputs get structural validation; without a prior output inventory, a CSV shortened exactly at a valid row boundary cannot always be detected cheaply.
+
+The scientific-settings comparison does not fingerprint the contents of external plugins, provider code or calibration files. After changing those dependencies, disable skipping for a deliberate fresh calculation.
+
+**中文：** 用时／超时设置旁的 **跳过已完成文件（文件夹）** 默认开启，A/B 预设通过 `folder_skip_completed` 保存此选项；单文件模式始终重新处理。续跑时选择原来的输入文件夹和 **结果父目录**，保持所需的引擎、模块及科学参数。程序只复用输入身份、参数和必需产物均通过核对的成功文件；相机／定位参数、裁剪、跳帧、漂移方法及指标等影响流程的设置变化会重新计算，单独修改超时或“报错后跳过并继续”不会作废成功结果。
+
+每次任务仍创建新批次目录，以 `skipped_complete` 和 `reused_from` 记录复用来源，分别统计新完成和复用数量；打开当前文件结果会进入原结果目录。请保留这些原目录，复用时不复制大型结果。失败、超时、中止、中断和未处理文件均从该文件开头重跑；这不是算法内部断点恢复。需要跳过仍会报错的文件继续后续任务时，同时勾选 **报错后跳过并继续**。取消“跳过已完成文件”可强制全部重算。
+
+新结果保存输入身份及产物校验信息，通常可快速核对。兼容的旧 TIFF／CSV 结果首次续跑需要读取原输入验证旧校验和，之后可使用缓存身份；缺少 YAML 校验证据的旧 HDF5 会重算。旧结果缺少产物清单时仅做结构核对，不能廉价排除所有整行截断情形。外部插件、提供器或标定文件内容更新后，应关闭跳过选项主动重算。
+
 ## Use the CLI and MATLAB
 
 `morstorm` is A's Python CLI and `morstorm-b` is B's CLI. Both accept a schema-1 JSON configuration. Use the complete examples in each package, or copy a template under `profiles/` and enter the dataset and dependency paths. JSON paths are relative to the config directory. GUI settings apply to the GUI, while direct CLI configs carry their own `morphology.fiji_dir`, `localization.fiji_dir` and `drift.official` settings.

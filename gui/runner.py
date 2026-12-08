@@ -188,6 +188,14 @@ def continue_on_error(config):
     return value
 
 
+def folder_skip_completed(config):
+    """Reuse verified successful files in folder runs unless explicitly disabled."""
+    value = config.get('folder_skip_completed', True)
+    if not isinstance(value, bool):
+        raise ValueError('Skip completed files must be true or false.')
+    return value
+
+
 class FileDeadline:
     """Combine global cancellation with one file's cooperative time limit."""
 
@@ -235,6 +243,7 @@ def configured_profile(profile, modules, pixel, period, camera, render_pixel):
     cfg = deepcopy(profile.config)
     cfg['file_timeout_minutes'] = file_timeout_minutes(cfg)
     cfg['continue_on_error'] = continue_on_error(cfg)
+    cfg['folder_skip_completed'] = folder_skip_completed(cfg)
     pixel = number(pixel,'Camera pixel size')
     cfg['input']['pixel_size_nm'] = pixel
     cfg['drift']['pixel_size_nm'] = pixel
@@ -524,7 +533,10 @@ def run_item(job, source, folder, notify, cancel):
     if cancel.is_set():
         raise JobCancelled()
     notify('inspection',frames)
-    source_hash = fingerprint(source, cancel)
+    cached = getattr(cancel,'fingerprints',{}).get(str(source.resolve()))
+    observed = source.stat()
+    source_hash = (cached[2] if cached and cached[:2] == (observed.st_size,observed.st_mtime_ns)
+                   else fingerprint(source, cancel))
     if cancel.is_set():
         raise JobCancelled()
     if 'raw_crop' in config or config.get('raw_skip_frames', 0):
@@ -594,7 +606,10 @@ def run_item(job, source, folder, notify, cancel):
     save_object_map(folder, result)
     if cancel.is_set():
         raise JobCancelled()
-    return {**result,'input_sha256':source_hash}
+    from result_artifacts import completion_record
+    inventory = completion_record(folder, config, result,
+                                  fingerprint=lambda path:fingerprint(path,cancel))
+    return {**result,'input_sha256':source_hash,**inventory}
 
 
 def run(job, notify, cancel=None):
@@ -603,20 +618,50 @@ def run(job, notify, cancel=None):
     try:
         timeout = file_timeout_minutes(job.config)
         continue_errors = continue_on_error(job.config)
+        reuse_completed = job.folder_mode and folder_skip_completed(job.config)
         paths = inputs(job)
-        check_dependencies(job)
         job.output.mkdir(parents=True,exist_ok=False)
         from run_records import save_parameters
+        from resume_state import ResumeIndex, ResumeCancelled, scientific_signature, source_identity
+        from result_artifacts import completion_record, validate_artifacts
         save_parameters(job.output, {**job.config, 'continue_on_error':continue_errors,
                                     'input': {**job.config['input'], 'path': str(job.source)},
                                     'output_dir': str(job.output), 'input_mode': 'folder' if job.folder_mode else 'file'})
         report = {'engine':job.engine,'modules':list(job.modules),'input':str(job.source),
                   'input_mode':'folder' if job.folder_mode else 'file','status':'running','total':len(paths),
                   'file_timeout_minutes':timeout,'continue_on_error':continue_errors,
+                  'folder_skip_completed':folder_skip_completed(job.config),
                   'stopped_on_error':False,'files':[]}
         report_path = job.output/'batch-report.json'
         save_json(report_path,report)
         notify('batch_start',len(paths))
+        control = None
+        def hash_file(path):
+            if control.is_set():
+                raise JobCancelled()
+            path = Path(path)
+            before = path.stat()
+            cached = control.fingerprints.get(str(path.resolve()))
+            if cached and cached[:2] == (before.st_size,before.st_mtime_ns):
+                return cached[2]
+            if path.resolve() == source.resolve():
+                notify('resume_hash',{'source':str(path),'bytes':before.st_size})
+            digest = fingerprint(path,control)
+            after = path.stat()
+            if (before.st_size,before.st_mtime_ns) != (after.st_size,after.st_mtime_ns):
+                raise ValueError('The file changed while checking its checksum.')
+            control.fingerprints[str(path.resolve())] = (after.st_size,after.st_mtime_ns,digest)
+            return digest
+        def valid_saved(folder,config,result,manifest):
+            if control.is_set():
+                raise JobCancelled()
+            return validate_artifacts(folder,config,result,manifest,fingerprint=hash_file)
+        try:
+            resume_index = ResumeIndex(job.output.parent,exclude_batch=job.output,
+                                       validate_artifacts=valid_saved,cancelled=cancel.is_set) if reuse_completed else None
+        except ResumeCancelled:
+            resume_index = None
+        dependencies_checked = False
         for index,source in enumerate(paths,1):
             if cancel.is_set():
                 break
@@ -629,12 +674,49 @@ def run(job, notify, cancel=None):
             save_json(report_path,report)
             notify('file',(index,len(paths),source.name,folder))
             control = FileDeadline(cancel, timeout)
+            control.fingerprints = {}
             result = None
             try:
-                result = run_item(job,source,folder,notify,control)
+                current_identity = source_identity(source)
+                config = file_config(job,source,folder)
+                signature = scientific_signature(config,job.engine,job.modules)
+                previous = None
+                if reuse_completed:
+                    notify('stage','resume')
+                    previous = resume_index.find(source,config,job.engine,job.modules,
+                                                 fingerprint=hash_file,cancelled=control.is_set)
+                if source_identity(source) != current_identity:
+                    raise RuntimeError('The input changed while checking saved results; retry when acquisition is complete.')
+                if previous is not None:
+                    original = Path(previous['folder'])
+                    records = previous['manifest'].get('resume_artifacts')
+                    inventory = ({'resume_artifacts':records} if records else
+                                 completion_record(original,previous['config'],previous['result'],fingerprint=hash_file))
+                    if control.is_set():
+                        raise JobCancelled()
+                    save_json(folder/'run-config.json',config)
+                    save_parameters(folder,config)
+                    result = {**previous['result'],**inventory,
+                              'input_sha256':previous['manifest'].get('input_sha256')}
+                    item.update(status='skipped_complete',reused_from=str(original),
+                                localizations=result['localizations'],last_frame=result['last_frame'])
+                else:
+                    if not dependencies_checked:
+                        check_dependencies(job)
+                        dependencies_checked = True
+                    result = run_item(job,source,folder,notify,control)
+                    if control.is_set():
+                        raise JobCancelled()
+                    item.update(status='complete',localizations=result['localizations'],last_frame=result['last_frame'])
+                if source_identity(source) != current_identity:
+                    raise RuntimeError('The input or its YAML changed during processing; the result cannot be reused.')
                 if control.is_set():
                     raise JobCancelled()
-                item.update(status='complete',localizations=result['localizations'],last_frame=result['last_frame'])
+                item.update(source_stat=current_identity,resume_signature=signature)
+                if previous is not None:
+                    notify('reuse',{'output':str(original),'source':str(source)})
+            except ResumeCancelled:
+                item.update(status='cancelled' if cancel.is_set() or not control.timed_out else 'timed_out')
             except JobCancelled:
                 # Global cancellation always wins, including a click arriving
                 # in the same polling interval as the per-file deadline.
@@ -653,7 +735,7 @@ def run(job, notify, cancel=None):
             if item['status'] == 'failed':
                 with (folder/'console.log').open('a', encoding='utf-8') as log:
                     log.write(f'\n[MorSTORM] Failed: {item["error"]}\n')
-            manifest = {**((result or {}) if item['status']=='complete' else {}), **item,
+            manifest = {**((result or {}) if item['status'] in ('complete','skipped_complete') else {}), **item,
                         'modules':list(job.modules),'engine':job.engine}
             save_json(folder/'manifest.json',manifest)
             save_json(report_path,report)
@@ -662,6 +744,7 @@ def run(job, notify, cancel=None):
                 report['stopped_on_error'] = True
                 break
         report['completed'] = sum(item['status']=='complete' for item in report['files'])
+        report['skipped'] = sum(item['status']=='skipped_complete' for item in report['files'])
         report['failed'] = sum(item['status']=='failed' for item in report['files'])
         report['timed_out'] = sum(item['status']=='timed_out' for item in report['files'])
         report['cancelled'] = sum(item['status']=='cancelled' for item in report['files'])

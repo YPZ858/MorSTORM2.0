@@ -482,6 +482,7 @@ def import_preset(path, backend_hint):
         resolved = deepcopy(profile.config)
         resolved['file_timeout_minutes'] = runner.file_timeout_minutes(config)
         resolved['continue_on_error'] = runner.continue_on_error(config)
+        resolved['folder_skip_completed'] = runner.folder_skip_completed(config)
         resolved['input']['pixel_size_nm'] = runner.number(incoming['input']['pixel_size_nm'], 'Camera pixel size')
         if mode == 'raw':
             skipped = raw_crop.validate_skip(config.get('raw_skip_frames', 0))
