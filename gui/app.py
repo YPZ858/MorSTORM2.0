@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 import parameters
 import raw_crop
 import runner
+import java_memory
 
 
 ZH = {
@@ -83,6 +84,13 @@ ZH = {
     'on':'开启', 'off':'关闭',
     'Fiji path':'Fiji 路径', 'Choose Fiji application folder':'选择 Fiji 程序目录',
     'Fiji path saved.':'已保存 Fiji 路径。', 'Check Fiji path':'检查 Fiji 路径',
+    'Java heap limit':'Java 堆内存上限',
+    '% physical RAM · default 50%':'% 物理内存 · 默认 50%',
+    'RAM {ram:.1f} GiB · Java max {heap:.1f} GiB':'物理内存 {ram:.1f} GiB · Java 上限 {heap:.1f} GiB',
+    'Enter 10–75%; heap is a per-JVM ceiling.':'请输入 10–75%；此值为每个 JVM 的堆内存上限。',
+    'Physical RAM could not be detected.':'无法检测物理内存。',
+    'Java memory setting saved.':'已保存 Java 内存设置。',
+    'Check Java memory':'检查 Java 内存设置',
     'Default':'默认值',
     'Fit TIFF movie':'定位 TIFF 堆栈', 'Import localizations…':'导入定位表…',
     'Correct drift':'漂移校正', 'Measure morphology':'形态分析',
@@ -132,6 +140,9 @@ class Workspace:
         self.output = tk.StringVar(value=str(runner.WORK/'runs-v2'))
         self.fiji = tk.StringVar()
         self.fiji_saved = None
+        self.java_memory_percent = tk.StringVar(value='50')
+        self.java_memory_saved = None
+        self.java_memory_preview = tk.StringVar()
         self.last_preset = runner.settings_path().with_name('last-parameters.local.json')
         self.pixel,self.period,self.render_pixel = tk.StringVar(value='103.5'),tk.StringVar(value='100'),tk.StringVar(value='10')
         self.period_label = tk.StringVar()
@@ -162,8 +173,11 @@ class Workspace:
         self.style()
         self.build()
         try:
-            self.fiji_saved = runner.local_settings().get('fiji_dir', '')
+            settings = runner.local_settings()
+            self.fiji_saved = settings.get('fiji_dir', '')
             self.fiji.set(self.fiji_saved)
+            self.java_memory_saved = java_memory.validate_percent(settings.get('java_memory_percent', 50))
+            self.java_memory_percent.set(parameters.display(self.java_memory_saved))
         except (OSError, ValueError) as error:
             self.detail.set(str(error))
         self.sync(reset=True)
@@ -234,6 +248,21 @@ class Workspace:
         fiji_entry.bind('<FocusOut>',lambda _e:self.persist_fiji())
         fiji_entry.bind('<Return>',lambda _e:self.persist_fiji(report=True))
         self.button(paths,'Browse',self.choose_fiji).pack(side='left',padx=(6,0))
+
+        memory=ttk.Frame(self.root,padding=(16,2))
+        memory.pack(fill='x')
+        self.label(memory,'Java heap limit').pack(side='left',padx=(0,8))
+        self.java_memory_entry=ttk.Spinbox(memory,textvariable=self.java_memory_percent,
+                                         from_=10,to=75,increment=5,width=6,
+                                         command=self.persist_java_memory)
+        self.java_memory_entry.pack(side='left')
+        self.controls.append(self.java_memory_entry)
+        self.label(memory,'% physical RAM · default 50%',style='Hint.TLabel').pack(side='left',padx=8)
+        ttk.Label(memory,textvariable=self.java_memory_preview,style='Hint.TLabel').pack(side='left',padx=6)
+        self.java_memory_entry.bind('<FocusOut>',lambda _e:self.persist_java_memory())
+        self.java_memory_entry.bind('<Return>',lambda _e:self.persist_java_memory(report=True))
+        self.java_memory_percent.trace_add('write',lambda *_:self.update_java_memory_preview())
+        self.update_java_memory_preview()
 
         body=tk.Frame(self.root,bg=BG,padx=12,pady=11)
         body.pack(fill='both',expand=True)
@@ -419,6 +448,7 @@ class Workspace:
             self.profile.config['file_timeout_minutes']=runner.file_timeout_minutes({'file_timeout_minutes':self.file_timeout.get()})
             self.profile.config['continue_on_error']=self.continue_errors.get()
             self.profile.config['folder_skip_completed']=self.skip_completed.get()
+            self.profile.config['java_memory_percent']=java_memory.validate_percent(self.java_memory_percent.get())
             panels=(self.profile.method,'morphology',f'{backend} pre-drift',f'{backend} postfit','reconstruction')
             if raw:
                 panels=(backend,*panels)
@@ -617,6 +647,33 @@ class Workspace:
         self.sync()
         self.source.set(path)
 
+    def update_java_memory_preview(self):
+        try:
+            plan=java_memory.resolve(self.java_memory_percent.get())
+        except ValueError:
+            self.java_memory_preview.set(self.t('Enter 10–75%; heap is a per-JVM ceiling.'))
+        except (OSError,RuntimeError):
+            self.java_memory_preview.set(self.t('Physical RAM could not be detected.'))
+        else:
+            self.java_memory_preview.set(self.t('RAM {ram:.1f} GiB · Java max {heap:.1f} GiB',
+                ram=plan['physical_memory_bytes']/2**30,heap=plan['max_heap_mib']/1024))
+
+    def persist_java_memory(self, report=False):
+        try:
+            value=java_memory.validate_percent(self.java_memory_percent.get())
+            if value == self.java_memory_saved:
+                return True
+            self.java_memory_saved=runner.save_java_memory_percent(value)
+        except (OSError,ValueError) as error:
+            self.detail.set(f'{self.t("Check Java memory")} · {error}')
+            if report:
+                messagebox.showerror(self.t('Check Java memory'),str(error),parent=self.root)
+            return False
+        self.java_memory_percent.set(parameters.display(self.java_memory_saved))
+        self.sync()
+        self.detail.set(self.t('Java memory setting saved.'))
+        return True
+
     def edit_parameters(self, name):
         profile=self.profile
         language=1 if self.lang=='zh' else 0
@@ -796,6 +853,7 @@ class Workspace:
         self.file_timeout.set('0')
         self.continue_errors.set(False)
         self.skip_completed.set(True)
+        self.java_memory_percent.set('50')
         self.camera_reference = None
         self.sync(reset=True)
         self.detail.set(self.t('Audit parameters restored.'))
@@ -824,6 +882,7 @@ class Workspace:
         self.file_timeout.set(parameters.display(profile.config.get('file_timeout_minutes',0)))
         self.continue_errors.set(profile.config.get('continue_on_error',False))
         self.skip_completed.set(profile.config.get('folder_skip_completed',True))
+        self.java_memory_percent.set(parameters.display(profile.config.get('java_memory_percent',50)))
         self.camera_reference = profile.config.get('camera_reference')
         self.sync(reset=True)
         self.pixel.set(parameters.display(profile.config['input']['pixel_size_nm']))
@@ -854,7 +913,7 @@ class Workspace:
         self.sync()
         if self.profile is None:
             return
-        if not self.persist_fiji(report=True) or self.profile is None:
+        if not self.persist_fiji(report=True) or not self.persist_java_memory(report=True) or self.profile is None:
             return
         try:
             engine='B Python' if self.version.get()=='B' else f'A {self.a_entry.get()}'

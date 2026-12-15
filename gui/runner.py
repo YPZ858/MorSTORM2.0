@@ -12,11 +12,13 @@ import re
 import shutil
 import sys
 from threading import Event, Thread
-from time import monotonic
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from uuid import uuid4
 
 from process_tree import worker_process
 import raw_crop
+import java_memory
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -91,6 +93,7 @@ def load_profile(mode, backend, method):
     official = config['drift']['official']
     official['root'] = str((path.parent / official['root']).resolve())
     settings = local_settings()
+    config['java_memory_percent'] = java_memory.validate_percent(settings.get('java_memory_percent',50))
     official['root'] = settings.get('author_root',official['root'])
     official['matlab_executable'] = settings.get('matlab_executable') or shutil.which('matlab') or 'matlab'
     config['morphology']['fiji_dir'] = settings.get('fiji_dir','')
@@ -105,6 +108,16 @@ def load_profile(mode, backend, method):
         else:
             config['localization']['python_executable'] = config['table_python']
     return Profile(mode, backend, method, config)
+
+
+def save_java_memory_percent(value):
+    percent = java_memory.validate_percent(value)
+    path = settings_path()
+    current = read_settings(path)
+    current['java_memory_percent'] = percent
+    path.parent.mkdir(parents=True, exist_ok=True)
+    save_json(path, current)
+    return percent
 
 
 def camera_values(profile):
@@ -244,6 +257,7 @@ def configured_profile(profile, modules, pixel, period, camera, render_pixel):
     cfg['file_timeout_minutes'] = file_timeout_minutes(cfg)
     cfg['continue_on_error'] = continue_on_error(cfg)
     cfg['folder_skip_completed'] = folder_skip_completed(cfg)
+    cfg['java_memory_percent'] = java_memory.validate_percent(cfg.get('java_memory_percent',50))
     pixel = number(pixel,'Camera pixel size')
     cfg['input']['pixel_size_nm'] = pixel
     cfg['drift']['pixel_size_nm'] = pixel
@@ -327,6 +341,9 @@ def file_config(job, source, folder):
                 inp['columns'] = {axis+'_nm': header[f'{axis} [px]'] for axis in 'xy'}
                 inp['xy_in_pixels'] = True
     config.update(input=inp, output_dir=str(folder))
+    config.pop('java_memory_resolved', None)
+    if uses_java(config, job.modules):
+        config['java_memory_resolved'] = java_memory.resolve(config.get('java_memory_percent',50))
     return config
 
 
@@ -465,6 +482,14 @@ def inspect_input(config):
     return frame_count
 
 
+def uses_java(config, modules):
+    from table_stages import cleanup_is_noop
+    native_ts_cleanup = any(stage in modules and not cleanup_is_noop(config,stage)
+                            for stage in ('pre_drift_postfit','postfit'))
+    return ('morphology' in modules or 'reconstruct' in modules or
+            ('localize' in modules or native_ts_cleanup) and config['parameter_preset']=='ThunderSTORM')
+
+
 def command(job, config_path):
     env = os.environ.copy()
     env.update(PYTHONUTF8='1',PYTHONUNBUFFERED='1')
@@ -478,12 +503,19 @@ def command(job, config_path):
     env['PYTHONPATH'] = os.pathsep.join(filter(None,(str(project/'python'),env.get('PYTHONPATH'))))
     if job.engine=='B Python':
         env['MORSTORM_B_LOCAL_PROVIDERS'] = job.config['local_b_provider_dir']
-    from table_stages import cleanup_is_noop
-    native_ts_cleanup = any(stage in job.modules and not cleanup_is_noop(job.config,stage)
-                            for stage in ('pre_drift_postfit','postfit'))
-    if ('reconstruct' in job.modules or
-        ('localize' in job.modules or native_ts_cleanup) and job.config['parameter_preset']=='ThunderSTORM'):
-        env.setdefault('JAVA_TOOL_OPTIONS','-Xmx10g')
+    if uses_java(job.config, job.modules):
+        original = env
+        env = java_memory.apply(env, job.config.get('java_memory_percent',50))
+        if job.engine=='A MATLAB':
+            # Apply the ceiling to external Fiji/Python children, preserving
+            # MATLAB's own JVM startup environment and its native heap budget.
+            env['MORSTORM_CHILD_JAVA_MEMORY'] = '1'
+            for key in ('JAVA_TOOL_OPTIONS','_JAVA_OPTIONS','JDK_JAVA_OPTIONS'):
+                env['MORSTORM_CHILD_'+key] = env.get(key,'')
+                if key in original:
+                    env[key] = original[key]
+                else:
+                    env.pop(key,None)
     gui = Path(__file__).resolve().parent
     if job.engine=='A MATLAB':
         env.update(MORSTORM_GUI_CONFIG=str(config_path),MORSTORM_GUI_MATLAB=str(A/'matlab'),MORSTORM_GUI_CODE=str(gui))
@@ -516,6 +548,71 @@ def fingerprint(source, cancel):
 
 
 def run_item(job, source, folder, notify, cancel):
+    """Keep generated input TIFFs only for the lifetime of this file's worker."""
+    from run_records import save_parameters
+    working = (TemporaryDirectory(prefix='morstorm-raw-')
+               if 'raw_crop' in job.config or job.config.get('raw_skip_frames', 0) else None)
+    result = config = None
+    try:
+        result, config = _run_item(job, source, folder, notify, cancel,
+                                   Path(working.name) if working else None)
+    finally:
+        # _run_item has left worker_process before we get here, including when
+        # cancelled or timed out. Windows readers must exit before TIFF deletion.
+        if working is not None:
+            original_error = sys.exc_info()[0] is not None
+            cleanup_error = None
+            # Windows may briefly retain a file handle after terminating the
+            # worker tree. Retry only this known temporary directory, for 1.5 s.
+            for delay in (0, .1, .2, .4, .8):
+                if delay:
+                    sleep(delay)
+                try:
+                    working.cleanup()
+                    cleanup_error = None
+                    break
+                except OSError as error:
+                    cleanup_error = error
+            retained = Path(working.name).exists()
+            if not retained:
+                cleanup_error = None
+            cleanup = {'storage': 'temporary', 'directory': working.name,
+                       'retained': retained,
+                       'cleanup_status': 'failed' if retained else 'removed'}
+            if cleanup_error is not None:
+                cleanup['error'] = str(cleanup_error)
+            try:
+                save_json(folder/'raw-working-file.json', cleanup)
+                config_path = folder/'run-config.json'
+                if config is None and config_path.is_file():
+                    config = json.loads(config_path.read_text(encoding='utf-8-sig'))
+                if config is not None and 'crop_applied' in config:
+                    config['crop_applied'].update(working_tiff_temporary=True,
+                                                 working_tiff_retained=retained,
+                                                 working_tiff_cleanup_status=cleanup['cleanup_status'])
+                    save_json(config_path, config)
+                    save_parameters(folder, config)
+                    if result is not None:
+                        result['raw_crop'] = config['crop_applied']
+            except Exception as error:
+                # A full/unwritable result disk must not hide the actual worker
+                # error or turn cancellation into an unrelated metadata failure.
+                if not original_error:
+                    raise
+                notify('log', f'Could not record temporary raw TIFF cleanup: {error}\n')
+            if cleanup_error is not None:
+                notify('log', f'Temporary raw TIFF cleanup failed: {cleanup_error}\n')
+                if not original_error:
+                    raise RuntimeError(f'Temporary raw TIFF cleanup failed: {cleanup_error}') from cleanup_error
+    # Parameter snapshots now describe the removed working input. Record their
+    # final checksums so later folder resumes do not require a disposable TIFF.
+    from result_artifacts import completion_record
+    inventory = completion_record(folder, config, result,
+                                  fingerprint=lambda path:fingerprint(path,cancel))
+    return {**result, **inventory}
+
+
+def _run_item(job, source, folder, notify, cancel, working_dir=None):
     from run_records import save_object_map, save_parameters
     if cancel.is_set():
         raise JobCancelled()
@@ -541,12 +638,14 @@ def run_item(job, source, folder, notify, cancel):
         raise JobCancelled()
     if 'raw_crop' in config or config.get('raw_skip_frames', 0):
         notify('stage', 'crop')
-        working = folder/('raw-cropped.tif' if 'raw_crop' in config else 'raw-trimmed.tif')
+        working = working_dir/('raw-cropped.tif' if 'raw_crop' in config else 'raw-trimmed.tif')
         applied = raw_crop.crop_tiff(source, working, config.get('raw_crop'), cancel.is_set,
                                      config['input']['pixel_size_nm'], config.get('raw_skip_frames', 0))
         if applied is None or cancel.is_set():
             raise JobCancelled()
         config['crop_applied'] = applied
+        applied.update(working_tiff_temporary=True, working_tiff_retained=None,
+                       working_tiff_cleanup_status='pending')
         save_json(config_path, config)
         save_parameters(folder, config)
         notify('crop', applied)
@@ -561,6 +660,11 @@ def run_item(job, source, folder, notify, cancel):
     launcher = Path(__file__).with_name('launch_worker.py')
     last = ''
     with (folder/'console.log').open('w',encoding='utf-8') as log:
+        if config.get('java_memory_resolved'):
+            memory_line = 'Java heap: ' + java_memory.summary(config['java_memory_resolved']) + '\n'
+            log.write(memory_line)
+            log.flush()
+            notify('log',memory_line)
         with worker_process([str(python), str(launcher), *args], env) as (child, stop):
             def read_console():
                 nonlocal last
@@ -596,6 +700,9 @@ def run_item(job, source, folder, notify, cancel):
         result['raw_crop'] = config['crop_applied']
     if config.get('camera_reference'):
         result['camera_reference'] = config['camera_reference']
+    if config.get('java_memory_resolved'):
+        result['java_memory_percent'] = config['java_memory_percent']
+        result['java_memory_resolved'] = config['java_memory_resolved']
     required = [name for stage in job.modules for name in ARTIFACTS.get(stage,())]
     if 'localize' in job.modules:
         required.append(result['localization']['output'])
@@ -606,10 +713,7 @@ def run_item(job, source, folder, notify, cancel):
     save_object_map(folder, result)
     if cancel.is_set():
         raise JobCancelled()
-    from result_artifacts import completion_record
-    inventory = completion_record(folder, config, result,
-                                  fingerprint=lambda path:fingerprint(path,cancel))
-    return {**result,'input_sha256':source_hash,**inventory}
+    return {**result,'input_sha256':source_hash}, config
 
 
 def run(job, notify, cancel=None):

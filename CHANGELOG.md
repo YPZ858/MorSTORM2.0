@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Removes cropped/trimmed raw TIFFs from final result folders. Working TIFFs live in a per-file system temporary directory and are cleaned after success, handled errors, cancellation and timeout; crop/frame metadata and cleanup status remain available, and folder resume does not require the temporary input.
+- Adds an automatically saved bilingual **Java heap limit** control below **Fiji path**, defaulting to 50% of physical RAM with a 10–75% range and a GiB preview. A/B presets share the percentage; run parameters record the actual heap. External Fiji JVMs use the policy while A MATLAB's own JVM environment is preserved. Heap-only changes keep completed folder results reusable.
 - Adds default-on folder resume through **Skip completed files (folder)** (`folder_skip_completed`). Matching successful files with valid outputs are reused as `skipped_complete` references; failed, interrupted and unprocessed files restart from the beginning of that file. Shared A/B presets, bilingual controls and separate reused counts are included. Single-file runs remain fresh, and the checkbox can force a complete rerun.
 - Records input identity and hashed required-output inventories for reuse, validates compatible older TIFF/CSV successes using their saved input checksums, and checks Picasso YAML identity. Changed scientific settings or incomplete outputs require recalculation; timeout/error-continuation changes alone do not. Older output structural checks and external dependency changes remain explicit limits.
 - Fixes the desktop Run loop for empty cleanup groups. Blank formulas skip only formula filtering; groups with no enabled operations preserve the input and report `no_op` without requiring native cleanup plugins.

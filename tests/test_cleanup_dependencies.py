@@ -90,30 +90,32 @@ class CleanupDependencies(unittest.TestCase):
                     if engine=='A MATLAB':
                         self.assertEqual(env['MORSTORM_GUI_CONFIG'],str(job.output/'run-config.json'))
 
-    def test_native_thunderstorm_operations_add_java_options_and_preserve_user_override(self):
+    @patch('java_memory.physical_memory_bytes', return_value=16*1024**3)
+    def test_native_thunderstorm_operations_apply_configured_heap(self, _memory):
         with TemporaryDirectory() as directory:
             root=Path(directory)
             job=make_job(root)
             job.config['postfit']={'formula':None,'density':True}
             with patch.dict(os.environ,{},clear=True):
                 _,env=runner.command(job,job.output/'run-config.json')
-            self.assertEqual(env['JAVA_TOOL_OPTIONS'],'-Xmx10g')
+            self.assertEqual(env['JAVA_TOOL_OPTIONS'],'-Xmx8192m')
             with patch.dict(os.environ,{'JAVA_TOOL_OPTIONS':'-Xmx2g'},clear=True):
                 _,env=runner.command(job,job.output/'run-config.json')
-            self.assertEqual(env['JAVA_TOOL_OPTIONS'],'-Xmx2g')
+            self.assertEqual(env['JAVA_TOOL_OPTIONS'],'-Xmx8192m')
             picasso=make_job(root,'Picasso')
             picasso.config['postfit']={'min_photons':0}
             with patch.dict(os.environ,{},clear=True):
                 _,env=runner.command(picasso,picasso.output/'run-config.json')
             self.assertNotIn('JAVA_TOOL_OPTIONS',env)
 
-    def test_native_localization_and_reconstruction_still_add_java_options(self):
+    @patch('java_memory.physical_memory_bytes', return_value=16*1024**3)
+    def test_native_localization_and_reconstruction_still_add_java_options(self, _memory):
         for backend,modules in (('ThunderSTORM',('localize',)),('Picasso',('reconstruct',))):
             with self.subTest(backend=backend,modules=modules),TemporaryDirectory() as directory:
                 job=replace(make_job(Path(directory),backend),modules=modules)
                 with patch.dict(os.environ,{},clear=True):
                     _,env=runner.command(job,job.output/'run-config.json')
-                self.assertEqual(env['JAVA_TOOL_OPTIONS'],'-Xmx10g')
+                self.assertEqual(env['JAVA_TOOL_OPTIONS'],'-Xmx8192m')
 
 
 if __name__=='__main__':

@@ -53,6 +53,7 @@ def source_identity(source):
 _RUNTIME_KEYS = frozenset((
     'output_dir', 'execution_engine', 'modules', 'input_mode',
     'file_timeout_minutes', 'continue_on_error', 'folder_skip_completed',
+    'java_memory_percent', 'java_memory_resolved',
     'camera_reference', 'crop_applied', 'local_b_provider_dir', 'table_python',
     'snapshot_written_utc', 'parameter_details', 'source_stat', 'input_sha256',
     'resume_signature', 'resume_artifacts', 'reused_from', '_run_dir', '_progress',

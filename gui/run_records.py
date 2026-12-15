@@ -50,6 +50,8 @@ def save_parameters(folder, config):
                        ('Input / 输入', config['input']),
                        ('Output / 输出', config['output_dir']),
                        ('Fiji', config['morphology'].get('fiji_dir')),
+                       ('Java heap (% physical RAM) / Java 堆上限（物理内存百分比）', config.get('java_memory_percent',50)),
+                       ('Resolved Java heap / 本机实际 Java 堆上限', config.get('java_memory_resolved')),
                        ('Skip first frames / 跳过开头帧数', config.get('raw_skip_frames', 0)),
                        ('Per-file timeout (min; 0 = off) / 每文件超时（分钟；0 = 关闭）', config.get('file_timeout_minutes', 0)),
                        ('Continue after errors / 报错后跳过并继续', config.get('continue_on_error', False)),

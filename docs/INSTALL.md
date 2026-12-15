@@ -88,6 +88,12 @@ The scientific-settings comparison does not fingerprint the contents of external
 
 新结果保存输入身份及产物校验信息，通常可快速核对。兼容的旧 TIFF／CSV 结果首次续跑需要读取原输入验证旧校验和，之后可使用缓存身份；缺少 YAML 校验证据的旧 HDF5 会重算。旧结果缺少产物清单时仅做结构核对，不能廉价排除所有整行截断情形。外部插件、提供器或标定文件内容更新后，应关闭跳过选项主动重算。
 
+## Java heap and working TIFFs
+
+The GUI's **Java heap limit** control is directly below **Fiji path**. It defaults to 50% of physical RAM, accepts 10–75%, previews the actual GiB limit, and saves automatically. A/B presets share the percentage. Java-based runs record the resolved heap in their result parameters; MATLAB's own JVM is kept separate. Cropped/trimmed raw TIFFs are short-lived working files in the system temporary directory and are removed after each file, including handled failures, stops and timeouts. Keep enough free space in the temporary directory during processing. See [input and memory controls](THUNDERSTORM_CONTROLS.md#java-memory).
+
+中文：**Fiji 路径**下方可设置 **Java 堆内存上限**，默认物理内存的 50%，范围 10–75%，自动保存并显示实际 GiB。A/B 共享比例，结果参数记录实际生效值。裁剪／跳帧 TIFF 放在系统临时目录，每个文件结束后清理，不占用最终结果目录；处理中仍需临时磁盘空间。原始输入不受影响。
+
 ## Use the CLI and MATLAB
 
 `morstorm` is A's Python CLI and `morstorm-b` is B's CLI. Both accept a schema-1 JSON configuration. Use the complete examples in each package, or copy a template under `profiles/` and enter the dataset and dependency paths. JSON paths are relative to the config directory. GUI settings apply to the GUI, while direct CLI configs carry their own `morphology.fiji_dir`, `localization.fiji_dir` and `drift.official` settings.

@@ -422,6 +422,7 @@ def portable_preset(config, modules):
     config.pop('table_python', None)
     config.pop('execution_engine', None)
     config.pop('crop_applied', None)
+    config.pop('java_memory_resolved', None)
     if 'localization' in config:
         for key in ('fiji_dir', 'python_executable', 'java_executable'):
             config['localization'].pop(key, None)
@@ -483,6 +484,8 @@ def import_preset(path, backend_hint):
         resolved['file_timeout_minutes'] = runner.file_timeout_minutes(config)
         resolved['continue_on_error'] = runner.continue_on_error(config)
         resolved['folder_skip_completed'] = runner.folder_skip_completed(config)
+        import java_memory
+        resolved['java_memory_percent'] = java_memory.validate_percent(config.get('java_memory_percent',50))
         resolved['input']['pixel_size_nm'] = runner.number(incoming['input']['pixel_size_nm'], 'Camera pixel size')
         if mode == 'raw':
             skipped = raw_crop.validate_skip(config.get('raw_skip_frames', 0))

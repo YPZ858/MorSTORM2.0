@@ -34,6 +34,7 @@ class StartCleanup(unittest.TestCase):
         return SimpleNamespace(
             running=False, profile=profile, sync=Mock(),
             persist_fiji=Mock(return_value=True), selected=lambda:modules,
+            persist_java_memory=Mock(return_value=True),
             version=Value(engine[0]), a_entry=Value(engine.split(' ',1)[1]),
             source=Value('input.csv'), folder_mode=Mock(return_value=False),
             output=Value('unit-results'), pixel=Value('103.5'), period=Value('8'),
